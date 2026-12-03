@@ -53,3 +53,37 @@ Add this sentence exactly, word for word, to posts that discuss earning money, p
 ## Honesty rule
 
 Every post must include at least one honest detail about the effort required, the time involved, an uncertainty or something that did not work. Presenting an idea is not the same as promising an outcome. Never invent a number, client, result, testimonial or personal experience.
+
+## Concrete Writing & Formatting Rules (Mandatory Checklist)
+
+1. **Post Length & Layout:**
+   - Total length: 120 to 200 words (excluding the disclaimer).
+   - Paragraph length: 1 to 3 sentences per paragraph, separated by a blank line.
+   - Sentence length: Target 8 to 16 words per sentence; hard limit of 20 words maximum.
+
+2. **Opening Line (First 2 Lines Before "See More"):**
+   - Must be 1 concrete observation, real detail, or specific question (max 15 words).
+   - Good example: *"Ana spent two months making resume templates in her spare time."*
+   - Bad example: *"Have you ever dreamed of turning your skills into extra income?"*
+
+3. **Numbered Body Structure:**
+   - Present 1 core takeaway broken into 2 or 3 numbered points (`1.`, `2.`, `3.`).
+   - Each numbered point must contain at least one concrete detail: a real timeframe, cost, step, or explicit `"not stated"` limitation from the source file.
+
+4. **Strict Fact-Grounding Rule:**
+   - Only cite numbers, timeframes, platforms, and outcomes explicitly written in `knowledge_base/secondary/`.
+   - If a detail is marked `"Not stated"` in the source (such as hours worked or template price), write *"the exact hours were not shared"* or omit it—never estimate or round up.
+
+5. **Closing Line:**
+   - End the body with 1 calm, open question (max 15 words) inviting reflection or a small next step.
+   - Good example: *"Which part of your day job could become a simple, useful template?"*
+
+6. **Hard Formatting Bans:**
+   - `0` emojis anywhere in the post.
+   - `0` hashtags unless explicitly requested in the prompt.
+   - `0` or `1` exclamation mark maximum.
+   - `0` banned hype phrases (*passive income, financial freedom, guaranteed, get rich, easy money, effortless, secret formula, six-figure, hustle, make money while you sleep, foolproof, risk-free, overnight success*).
+
+7. **Mandatory Verbatim Disclaimer (Last Line):**
+   - Must appear word-for-word at the very bottom of every post:
+   - `This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.`
