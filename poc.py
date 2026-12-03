@@ -16,13 +16,17 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from openai import OpenAI
 
 ENV_FILE = Path(__file__).with_name(".env")
-load_dotenv(dotenv_path=ENV_FILE, override=True)  # reads OPENAI_API_KEY from this project's .env
+load_dotenv(dotenv_path=ENV_FILE, override=True)  # reads the API keys from this project's .env
 
 KB = Path("knowledge_base")
-MODEL = os.getenv("WRITER_MODEL", "gpt-4o-mini")
+
+# Which AI to use: LLM_PROVIDER=anthropic or openai (default: openai)
+PROVIDER = os.getenv("LLM_PROVIDER", "openai").strip().lower()
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4o-mini"}
+KEY_NAMES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+MODEL = os.getenv("LLM_MODEL") or os.getenv("WRITER_MODEL") or DEFAULT_MODELS.get(PROVIDER, "")
 
 # The topic is the same for both platforms; only the format changes.
 TOPIC = (
@@ -109,13 +113,40 @@ def build_prompt(platform: str) -> str:
 """
 
 
-def generate(client: OpenAI, platform: str) -> None:
-    """Generate the content for one platform, print it and save it."""
+def make_client():
+    """Create the client for the chosen provider, checking its API key first."""
+    if PROVIDER not in KEY_NAMES:
+        raise SystemExit(f"Unknown LLM_PROVIDER: {PROVIDER!r}. Use: anthropic or openai")
+    key_name = KEY_NAMES[PROVIDER]
+    api_key = os.getenv(key_name)
+    if not api_key:
+        raise SystemExit(f"{key_name} was not found. Add it to {ENV_FILE} or export it in the shell.")
+    if PROVIDER == "anthropic":
+        from anthropic import Anthropic
+        return Anthropic(api_key=api_key)
+    from openai import OpenAI
+    return OpenAI(api_key=api_key)
+
+
+def ask(client, prompt: str) -> str:
+    """Send one prompt to the chosen provider and return the text answer."""
+    if PROVIDER == "anthropic":
+        response = client.messages.create(
+            model=MODEL,
+            max_tokens=4000,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return "".join(b.text for b in response.content if b.type == "text")
     response = client.chat.completions.create(
         model=MODEL,
-        messages=[{"role": "user", "content": build_prompt(platform)}],
+        messages=[{"role": "user", "content": prompt}],
     )
-    text = response.choices[0].message.content
+    return response.choices[0].message.content
+
+
+def generate(client, platform: str) -> None:
+    """Generate the content for one platform, print it and save it."""
+    text = ask(client, build_prompt(platform))
     out = Path(PLATFORMS[platform]["output"])
     out.parent.mkdir(exist_ok=True)
     out.write_text(text, encoding="utf-8")
@@ -123,16 +154,13 @@ def generate(client: OpenAI, platform: str) -> None:
 
 
 def main() -> None:
-    chosen = sys.argv[1:] or list(PLATFORMS)
+    # Ignore flags like the "--f=...json" that Jupyter adds when run in a notebook
+    chosen = [a for a in sys.argv[1:] if not a.startswith("-")] or list(PLATFORMS)
     unknown = [c for c in chosen if c not in PLATFORMS]
     if unknown:
         raise SystemExit(f"Unknown platform: {unknown}. Use: {', '.join(PLATFORMS)}")
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise SystemExit(
-            f"OPENAI_API_KEY was not found. Add it to {ENV_FILE} or export it in the shell."
-        )
-    client = OpenAI(api_key=api_key)
+    client = make_client()
+    print(f"Using {PROVIDER} / {MODEL}")
     for platform in chosen:
         generate(client, platform)
 

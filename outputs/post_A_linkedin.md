@@ -1,29 +1,29 @@
-In one month, an HR professional can help over 400 job seekers. 
+Ana sold over 6,000 resume templates, earning about $2,500 a month on average. 
 
-We’ve seen how HR expertise can be turned into a valuable side project. For instance, Ana Colak Fustin created resume templates and earned an average of $2,500 a month in side income after dedicating her downtime for two months to design her products.
+With her recruitment experience, she created minimalist resume templates to offer job seekers a functional format. It took her more than a year before she saw her first $1,000 month, which shows the learning curve in building an audience. Her journey highlights how HR professionals can translate their expertise into products. 
 
-Here are three ideas for HR professionals looking to create their own products:
+Here are three product ideas you could explore:  
 
 1. **Interview Preparation Guide**  
-   - **Who it’s for:** Job seekers preparing for interviews.  
-   - **Effort:** 30 hours to create content and design.  
-   - **Price Range:** $15 - $40.  
-   - **Test Demand:** Offer a free checklist and ask for feedback.  
+   - **For:** Job seekers.  
+   - **Effort:** Estimated 20 hours to develop.  
+   - **Price Range:** $15-$30.  
+   - **Test Demand:** Offer a free webinar covering common interview questions.  
 
-2. **Customized Onboarding Manuals**  
-   - **Who it’s for:** Small businesses or startups.  
-   - **Effort:** 40 hours for research and writing.  
-   - **Price Range:** $100 - $250.  
-   - **Test Demand:** Host a webinar on onboarding best practices and gauge interest.  
+2. **Onboarding Checklist Template**  
+   - **For:** New hires and HR teams.  
+   - **Effort:** Estimated 15 hours to create.  
+   - **Price Range:** $10-$20.  
+   - **Test Demand:** Share a sample checklist on LinkedIn and gauge interest.  
 
-3. **Training Workshop Kits**  
-   - **Who it’s for:** HR departments or managers.  
-   - **Effort:** 50 hours to develop.  
-   - **Price Range:** $200 - $500.  
-   - **Test Demand:** Create a prototype workshop and run a pilot session.  
+3. **Remote Work Best Practices**  
+   - **For:** Employees and managers.  
+   - **Effort:** Estimated 25 hours for research and writing.  
+   - **Price Range:** $25-$50.  
+   - **Test Demand:** Create a short e-book and offer it for free in exchange for feedback.  
 
-Starting from zero can be tough! What product idea resonates with you? 
+Which of these ideas resonates with you?  
 
-> This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.  
+This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.  
 
-#HRProfessionals #SideHustle #ProductIdeas
+#SmallBusiness #CareerGrowth #SideHustle

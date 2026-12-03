@@ -1,48 +1,59 @@
 **Slide 1:**  
-Surprising Income Potential  
-Did you know some HR professionals earn up to $2,500 a month creating products from their experience?   
+**Earn Up to $2,500 Monthly**  
+Many HR professionals are turning their knowledge into side income, like Ana, who earns about $2,500 a month.  
 
-*Visual:* A compelling image of an HR professional at work, surrounded by resumes and job offers.  
+*Visual:* A warm and inviting image of a workspace with notes and a laptop open.  
+
+---
 
 **Slide 2:**  
-Ana’s Journey  
-Ana Colak Fustin created resume templates and earned about $2,500 monthly. It took her over a year to reach her first $1,000 month.  
+**Meet Ana Colak Fustin**  
+Ana designed resume templates in her spare time. It took her over a year to earn her first $1,000 months.  
 
-*Visual:* A simple image of minimalist resume templates laid out on a desk.  
+*Visual:* A focused picture of Ana working on her designs or sketches of resumes.  
+
+---
 
 **Slide 3:**  
-Product Idea 1: Resume Templates  
-For job seekers, these minimalist templates can simplify their application process. Expect to spend about 40 hours designing. Price them around $15-30 each. Test demand with a short survey among your network.  
+**Product Idea 1: Resume Templates**  
+This is for job seekers wanting standout resumes. Effort: 40+ hours upfront. Price: $10 to $30 per template. Test: Set up a simple Google Form to gauge interest.  
 
-*Visual:* A close-up of a clean, modern resume template on a computer screen.  
+*Visual:* A clean, minimalist design of a sample resume template on a desk.  
+
+---
 
 **Slide 4:**  
-Product Idea 2: Job Search Guides  
-Create a guide for new graduates aiming for their first role. Plan for about 30 hours of research and writing. A price range might be $10-20. Test interest via a social media poll.  
+**Product Idea 2: Job Search Guides**  
+Ideal for new graduates or career changers. Effort: 30+ hours to create. Price: $20 to $50. Test: Offer a free chapter to collect emails.  
 
-*Visual:* A young graduate reading a job search guide on a bed.  
+*Visual:* An open guidebook on a table with a mug beside it.  
+
+---
 
 **Slide 5:**  
-Product Idea 3: Interview Coaching Sessions  
-Offer coaching sessions on interview skills for professionals. Preparation can take around 20 hours. Charge around $50-100 per session. Gauge interest with a free introductory workshop.  
+**Product Idea 3: Interview Coaching Sessions**  
+Perfect for professionals seeking new roles. Effort: 20+ hours to prepare resources. Price: $50 to $150 per session. Test: Host a free webinar to attract participants.  
 
-*Visual:* A mock interview setting with two professionals engaged in conversation.  
+*Visual:* A welcoming scene of an interview preparation session in action.  
+
+---
 
 **Slide 6:**  
-What It Really Takes  
-Creating these products isn't effortless. It requires time, research, and market understanding. Expect hurdles like competition and learning curves.  
+**Reality Check: Hard Work Ahead**  
+Creating these products involves learning new skills, like marketing and design. Expect ups and downs before seeing results.  
 
-*Visual:* An engaging image of a professional reflecting at a desk with papers spread out.  
+*Visual:* A thoughtful image of a person reflecting at a desk, notebook open.  
+
+---
 
 **Slide 7:**  
-Ready to take the leap?  
-Save this for later, share with a colleague, or tell us your thoughts below!  
-> This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.  
+**What Will You Create?**  
+Save, share, or comment below with your ideas!  
+This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.  
 
-*Visual:* A simple image that invites engagement, like a person contemplating at a desk with a notebook.  
+*Visual:* A call-to-action graphic encouraging viewers to engage.  
 
 ---
 
 **Caption:**  
-HR professionals can create impactful products based on their experience. What’s your idea? Share below!  
-#HR #SideHustle #CareerGrowth #JobSearch #Entrepreneurship
+HR professionals can leverage their expertise into income-generating products. What idea resonates most with you? Let’s discuss! #HR #SideHustle #CareerDevelopment #Entrepreneurship #ResumeBuilding
