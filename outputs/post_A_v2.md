@@ -1,24 +1,25 @@
-Did you know Ana Colak Fustin earns about $2,500 a month selling resume templates? Her journey took over a year to hit her first $1,000 month. She faced challenges like learning SEO and competing in a crowded market. Yet, she carved out a niche that resonates with job seekers.
+Did you know that Ana Colak Fustin sells up to 400 resume templates a month? After over a year of hard work, she now earns about $2,500 a month on the side, all while keeping her day job in HR. Her journey shows that creating a product from your expertise is possible, even with challenges like fierce competition and learning new marketing skills.
 
-Here are three product ideas for HR professionals to consider based on their experience:
+Here are three ideas for HR professionals looking to create their own products:
 
-1. **Resume Review Service**  
-   - **For:** Job seekers looking to enhance their resumes.  
-   - **Effort:** 5-10 hours to set up the service and create templates.  
-   - **Price:** $50-100 per review.  
-   - **Test:** Offer a free review to a few contacts and gather feedback.  
+1. **Interview Preparation Guides**  
+   - **For:** Job seekers  
+   - **Effort:** 20 hours to compile and write  
+   - **Price:** $15-30  
+   - **Test Demand:** Run a survey among your network to gauge interest.
 
-2. **Interview Preparation Guide**  
-   - **For:** Candidates preparing for interviews.  
-   - **Effort:** 10-15 hours to compile resources and create the guide.  
-   - **Price:** $25-50.  
-   - **Test:** Create a simple survey asking your network what they struggle with in interviews.  
+2. **Employee Onboarding Checklists**  
+   - **For:** HR departments or new managers  
+   - **Effort:** 15 hours to design  
+   - **Price:** $10-20  
+   - **Test Demand:** Offer a free sample checklist to gather feedback.
 
-3. **Online Workshop on Job Search Strategies**  
-   - **For:** Recent graduates entering the job market.  
-   - **Effort:** 10+ hours to design and promote.  
-   - **Price:** $30-75 per ticket.  
-   - **Test:** Host a free webinar outlining a basic strategy and see the interest level.
+3. **Webinars on Workplace Diversity**  
+   - **For:** Companies looking to improve inclusivity  
+   - **Effort:** 10 hours to prepare material  
+   - **Price:** $50-100 per registration  
+   - **Test Demand:** Host a free introductory session to build interest.
 
-What would you add to this list?  
-> This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.
+Each idea requires effort and market testing. Which one resonates with you? 
+
+This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.
