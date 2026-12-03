@@ -1,0 +1,13 @@
+{
+  "name": "the-know-how-project",
+  "python": {
+    "interpreter": ".venv/bin/python",
+    "modulePaths": ["${workspaceFolder}"]
+  },
+  "knowledgeBase": {
+    "primary": "knowledge_base/primary",
+    "secondary": "knowledge_base/secondary"
+  },
+  "templates": "templates"
+}
+
