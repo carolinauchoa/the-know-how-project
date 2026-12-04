@@ -105,4 +105,15 @@ pytest tests                             # tests, no API calls
 Briefs are saved to `outputs/<YYYY-MM-DD>_<topic-slug>/brief.md`. Only a brief with
 `status: approved` on its first line moves to the next step.
 
+After approval the pipeline writes the posts (`linkedin_v1.md`, `instagram_v1.md`) in the same
+folder and runs the hype check (`hype_report.md`). A failed post is regenerated once
+automatically (`v1b`); if it still fails you choose accept anyway / regenerate / quit. Only a
+post that passes or that you accept gets `status: ready`.
+
+```bash
+python -m src.main --no-collect --platform both
+python -m src.main --brief outputs/<run>/brief.md --platform linkedin   # publish an approved brief
+python -m src.hype_check path/to/post.md --platform linkedin           # check any post, e.g. ChatGPT's Post B
+```
+
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)

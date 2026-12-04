@@ -4,6 +4,25 @@ from src.knowledge_base import KnowledgeBase
 
 TEMPLATES_DIR = Path("templates")
 
+# Anti-slop rules: used in the prompt below and checked by src/hype_check.py.
+BANNED_OPENERS = ("Did you know", "In today's fast-paced world", "Picture this")
+ANTI_SLOP_PHRASES = (
+    "highlights a significant opportunity",
+    "at an all-time high",
+    "Before diving in",
+    "leverage their skills",
+    "game-changer",
+    "unlock",
+    "navigate",
+    "tailored solutions",
+    "ongoing revenue",
+)
+
+
+def _quoted(phrases: tuple[str, ...]) -> str:
+    return ", ".join(f'"{p}"' for p in phrases)
+
+
 DEFAULT_TEMPLATE_MAP = {
     "claim_vs_reality": "claim_vs_reality_carousel.md",
     "bias_breakdown": "bias_breakdown.md",
@@ -64,9 +83,9 @@ def build_prompt(
 ## Brand Voice & Anti-Slop Rules (STRICT)
 - Write as The Know How in a warm first-person voice ("we", "our"). Never lecture the reader as "you" throughout the post.
 - Ground the post in at least one real detail or case study from the Primary or Secondary Knowledge Base above. Name the person or source in one short line—never invent statistics or claim someone else's story as our own.
-- NEVER open with "Did you know", "In today's fast-paced world", "Picture this", or a generic question. Start with one concrete, surprising observation or real number from the Knowledge Base.
+- NEVER open with {_quoted(BANNED_OPENERS)}, or a generic question. Start with one concrete, surprising observation or real number from the Knowledge Base.
 - NEVER use unverified percentages or dollar ranges unless they appear verbatim in the Knowledge Base above. If mentioning a rough figure, write "(estimate)" right next to it.
-- BANNED AI SLOP PHRASES: "highlights a significant opportunity", "at an all-time high", "Before diving in", "leverage their skills", "game-changer", "unlock", "navigate", "tailored solutions", "ongoing revenue".
+- BANNED AI SLOP PHRASES: {_quoted(ANTI_SLOP_PHRASES)}.
 - Show real friction or trade-offs (time lost, slow traction, what fails first) instead of hype.
 - If you suggest visuals, keep them generic (anonymous people, desks, notes, product mock-ups). Never suggest a photo or likeness of a real, named person, including anyone from the case studies.
 - Keep the entire post under 200 words, with short 1–2 sentence paragraphs.

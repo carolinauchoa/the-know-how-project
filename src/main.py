@@ -1,9 +1,11 @@
-"""Command-line entry point: MONITOR -> BRIEF -> human approval (FR-006).
+"""Command-line entry point (FR-006):
+MONITOR -> BRIEF -> human approval -> PUBLISH -> HYPE CHECK (one automatic retry).
 
 Examples:
     python -m src.main --topic "Etsy ads took time to work" --platform both --template claim_vs_reality
-    python -m src.main                 # suggests 3 topics, you pick 1-3
-    python -m src.main --collect       # first look for new cases (saved as drafts)
+    python -m src.main --no-collect --platform both   # suggests 3 topics, you pick 1-3
+    python -m src.main --collect                      # first look for new cases (saved as drafts)
+    python -m src.main --brief outputs/<run>/brief.md # publish an already approved brief
 """
 
 import argparse
@@ -13,16 +15,25 @@ import sys
 from functools import partial
 from pathlib import Path
 
+from . import hype_check
 from .content_pipeline import (
+    FAILED_STATUS,
     PLATFORMS,
+    READY_STATUS,
     TEMPLATES,
     Generator,
     approve_brief,
+    brief_is_approved,
     create_brief,
+    mark_post,
+    platforms_for,
+    publish_post,
     run_case_collector,
     save_brief,
+    save_post,
     suggest_topics,
     topic_title,
+    version_label,
 )
 from .knowledge_base import KnowledgeBase
 from .llm_integration import generate_text
@@ -37,7 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--topic", help="topic to brief; if missing, 3 topics are suggested")
     parser.add_argument("--platform", choices=PLATFORMS, default="both", help="default: both")
     parser.add_argument("--template", choices=TEMPLATES, help="default: the suggested template, else claim_vs_reality")
-    parser.add_argument("--collect", action="store_true", help="run the case collector first (new cases stay drafts)")
+    parser.add_argument("--collect", action=argparse.BooleanOptionalAction, default=False,
+                        help="run the case collector first (new cases stay drafts); default: --no-collect")
+    parser.add_argument("--brief", type=Path, help="skip MONITOR/BRIEF and publish this approved brief")
     parser.add_argument("--provider", default="openai", choices=("openai", "anthropic"), help="LLM provider")
     parser.add_argument("--model", default="gpt-4o-mini", help="LLM model name")
     return parser
@@ -90,8 +103,11 @@ def open_file(path: Path) -> None:
         subprocess.run(["xdg-open", str(path)], check=False)
 
 
-def review_brief(topic: str | dict, kb: KnowledgeBase, template: str, platform: str, generate: Generator) -> bool:
-    """Show the brief and loop on [a]pprove / [e]dit / [r]egenerate / [q]uit."""
+def review_brief(
+    topic: str | dict, kb: KnowledgeBase, template: str, platform: str, generate: Generator
+) -> Path | None:
+    """Show the brief and loop on [a]pprove / [e]dit / [r]egenerate / [q]uit.
+    Returns the approved brief's path, or None if left as draft."""
     path = save_brief(create_brief(topic, kb, template, platform, generate), topic_title(topic))
     while True:
         print(f"\n{'=' * 60}\n{path}\n{'=' * 60}\n{path.read_text(encoding='utf-8')}")
@@ -99,7 +115,7 @@ def review_brief(topic: str | dict, kb: KnowledgeBase, template: str, platform: 
         if choice == "a":
             approve_brief(path)
             print(f"Approved: {path}")
-            return True
+            return path
         if choice == "e":
             open_file(path)
             input("Edit and save the file, then press Enter to reload...")
@@ -107,22 +123,125 @@ def review_brief(topic: str | dict, kb: KnowledgeBase, template: str, platform: 
             save_brief(create_brief(topic, kb, template, platform, generate), topic_title(topic))
         elif choice == "q":
             print(f"Left as draft: {path}")
-            return False
+            return None
+
+
+# ------------------------------------------------------------ PUBLISH + HYPE CHECK
+
+
+def first_free_attempt(run_dir: Path, platform: str) -> int:
+    """First attempt number whose file does not exist yet (files are never overwritten)."""
+    attempt = 0
+    while (run_dir / f"{platform}_{version_label(attempt)}.md").exists():
+        attempt += 1
+    return attempt
+
+
+class HypeReport:
+    """Collects every checked version and rewrites <run>/hype_report.md after each check."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.sections: list[tuple[str, list, str]] = []
+        self.final: dict[str, bool] = {}  # platform -> ready?
+
+    def add(self, name: str, results: list, note: str = "") -> None:
+        self.sections.append((name, results, note))
+        self.write()
+
+    def note(self, name: str, note: str) -> None:
+        self.sections = [(n, r, note if n == name else old) for n, r, old in self.sections]
+        self.write()
+
+    def write(self) -> None:
+        overall = all(self.final.values()) if self.final else None
+        self.path.write_text(hype_check.render_report(self.sections, overall), encoding="utf-8")
+
+
+def publish_platform(
+    brief_path: Path,
+    kb: KnowledgeBase,
+    platform: str,
+    generate: Generator,
+    rules: hype_check.Rules,
+    report: HypeReport,
+) -> Path | None:
+    """PUBLISH one platform, hype-check it, retry once automatically, then ask.
+    Returns the path marked `status: ready`, or None."""
+    run_dir = brief_path.parent
+    attempt = first_free_attempt(run_dir, platform)
+    text = publish_post(brief_path, kb, platform, generate)
+    auto_retry_done = False
+    while True:
+        path = save_post(text, run_dir, platform, attempt)
+        results = hype_check.check_post(text, platform, rules)
+        report.add(path.name, results)
+        print(hype_check.summary(path.name, results))
+        if hype_check.passed(results):
+            mark_post(path, READY_STATUS)
+            report.final[platform] = True
+            report.note(path.name, "Status: ready (passed the hype check).")
+            print(f"Ready: {path}")
+            return path
+        mark_post(path, FAILED_STATUS)
+        fixes = hype_check.fix_instructions(results)
+        if not auto_retry_done:
+            auto_retry_done = True
+            print("Regenerating once with the failed checks as fix instructions...")
+        else:
+            print(f"\n{hype_check.render_section(path.name, results)}")
+            choice = ""
+            while choice not in ("a", "r", "q"):
+                choice = input("[a]ccept anyway / [r]egenerate / [q]uit: ").strip().lower()
+            if choice == "a":
+                mark_post(path, READY_STATUS)
+                report.final[platform] = True
+                report.note(path.name, "Status: ready (FAILED checks, accepted anyway by a human).")
+                print(f"Accepted anyway, marked ready: {path}")
+                return path
+            if choice == "q":
+                report.final[platform] = False
+                report.write()
+                print(f"Not ready: {path}")
+                return None
+        attempt += 1
+        text = publish_post(brief_path, kb, platform, generate, fix_instructions=fixes, previous_draft=text)
+
+
+def publish_and_check(brief_path: Path, kb: KnowledgeBase, platform: str, generate: Generator) -> list[Path]:
+    """PUBLISH + HYPE CHECK for each platform of the brief's run folder."""
+    if not brief_is_approved(brief_path):
+        print(f"Brief is not approved, nothing published: {brief_path}")
+        return []
+    rules = hype_check.load_rules(kb, brief_path.read_text(encoding="utf-8"))
+    report = HypeReport(brief_path.parent / "hype_report.md")
+    ready = []
+    for name in platforms_for(platform):
+        print(f"\n--- PUBLISH: {name} ---")
+        if path := publish_platform(brief_path, kb, name, generate, rules, report):
+            ready.append(path)
+    print(f"\nHype report: {report.path}")
+    return ready
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Run MONITOR (optional collect + topic suggestions) and BRIEF with approval."""
+    """MONITOR (optional collect + topic suggestions) -> BRIEF with approval -> PUBLISH + HYPE CHECK."""
     args = build_parser().parse_args(argv)
     generate = partial(generate_text, provider=args.provider, model=args.model)
+    kb = KnowledgeBase()
+    if args.brief:
+        publish_and_check(args.brief, kb, args.platform, generate)
+        return
     if args.collect:
         run_case_collector()
         print("New cases are drafts: approve them before they are used.")
-    kb = KnowledgeBase()
     topics: list[str | dict] = [args.topic] if args.topic else list(pick_topics(kb, generate))
     for topic in topics:
         template = args.template or (topic.get("template") if isinstance(topic, dict) else None) or "claim_vs_reality"
-        if not review_brief(topic, kb, template, args.platform, generate):
+        brief_path = review_brief(topic, kb, template, args.platform, generate)
+        if not brief_path:
             break
+        publish_and_check(brief_path, kb, args.platform, generate)
 
 
 if __name__ == "__main__":
