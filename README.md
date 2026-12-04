@@ -93,10 +93,16 @@ python src/case_collector.py --query "recruiter sells interview guide side incom
 
 Then open each new draft in `knowledge_base/secondary/case_studies/`, check it against the source, and set `status: approved`.
 
-To check the MVP pipeline's prompt:
+To suggest topics, write a brief and approve it (FR-006, monitor + brief):
 
 ```bash
-python -m src.main
+python -m src.main                       # suggests 3 topics, pick 1-3
+python -m src.main --topic "..." --platform both --template claim_vs_reality
+python -m src.main --collect             # look for new cases first (saved as drafts)
+pytest tests                             # tests, no API calls
 ```
+
+Briefs are saved to `outputs/<YYYY-MM-DD>_<topic-slug>/brief.md`. Only a brief with
+`status: approved` on its first line moves to the next step.
 
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)
