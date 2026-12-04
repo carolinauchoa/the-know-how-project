@@ -3,6 +3,7 @@
 Run: pytest tests
 """
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ from src import content_pipeline as cp
 from src import hype_check as hc
 from src import main as cli
 from src.knowledge_base import KnowledgeBase
-from src.prompt_templates import ANTI_SLOP_PHRASES
+from src.prompt_templates import ANTI_SLOP_PHRASES, MissingDisclaimerError, build_prompt
 
 DISCLAIMER = (
     "This is educational content, not financial advice. "
@@ -30,6 +31,7 @@ BRAND = f"""# Brand Guidelines
 - passive income
 - zebra money
 - six-figure
+- hustle
 
 ## Our disclaimer
 
@@ -455,6 +457,161 @@ class PublishTests(HypeTest):
                         else linkedin_post())
         ready, _ = self.run_flow(llm, platform="both")
         self.assertEqual([p.name for p in ready], ["linkedin_v1.md", "instagram_v1.md"])
+
+
+# ------------------------------------------------------------ follow-up fixes
+
+
+class IncomePromiseTests(HypeTest):
+    def test_attributed_result_passes(self) -> None:
+        for sentence in ("Alex earned $2,000 a month.", "Ana made $2,500 a month from templates.",
+                         "What could you make from your own experience?"):
+            result = hc.check_income_promise(sentence, self.rules)
+            self.assertTrue(result.passed, sentence)
+
+    def test_promise_to_reader_fails_and_shows_sentence(self) -> None:
+        for sentence in ("Creating templates, you can earn $2,000 monthly.",
+                         "Your income could reach $2,500.",
+                         "This is how you make revenue every month."):
+            result = hc.check_income_promise(sentence, self.rules)
+            self.assertFalse(result.passed, sentence)
+            self.assertIn(sentence, result.details)
+
+    def test_promise_without_you_fails(self) -> None:
+        for sentence in ("Creating useful templates and workflows can lead to earning $2,000 monthly "
+                         "from over 100 customers.",
+                         "Templates can bring in $2,500 a month.",
+                         "A small course could generate income every month.",
+                         "This side project will make $2,000 per month.",
+                         "Like Ana, templates can earn $2,500 a month."):
+            result = hc.check_income_promise(sentence, self.rules)
+            self.assertFalse(result.passed, sentence)
+            self.assertIn(sentence, result.details)
+
+    def test_attributed_or_non_income_sentences_pass(self) -> None:
+        for sentence in ("Ana could earn $2,500 a month only after more than a year.",
+                         "Ana's shop would make up to 400 sales a month.",
+                         "Alex earned $2,000 a month.",
+                         "Templates can take a month to design.",
+                         "This can make the first month feel slow.",
+                         "Templates can help you earn trust."):
+            result = hc.check_income_promise(sentence, self.rules)
+            self.assertTrue(result.passed, f"{sentence} -> {result.details}")
+
+    def test_rule_runs_in_full_check_and_report(self) -> None:
+        paragraphs = [*BODY_PARAGRAPHS[:-1], "With 400 templates a month, you can earn $2,500 too."]
+        results = hc.check_post(linkedin_post(paragraphs=paragraphs), "linkedin", self.rules)
+        failed = [r.check for r in hc.failed_checks(results)]
+        self.assertEqual(failed, ["Income promise (income_promise)"])
+        self.assertIn("you can earn $2,500 too", hc.render_report([("p.md", results, "")]))
+
+    def test_publish_prompt_forbids_income_promises(self) -> None:
+        brief = cp.save_output(BRIEF, self.tmp / "run" / "brief.md")
+        llm = scripted_llm(linkedin_post())
+        cp.publish_post(brief, self.kb, "linkedin", llm)
+        self.assertIn('never "you can earn $2,000"', llm.calls[0])
+
+
+def topic_llm(topics_title: str = "Side Hustle Journey", rewrite: str = "Ana's Side Project Journey"):
+    """Fake LLM for MONITOR/BRIEF: topics JSON, angle JSON, or a title rewrite."""
+    calls: list[str] = []
+    fact = {"angle": "Ana sold up to 400 templates a month.", "key_fact": "Up to 400 templates a month.",
+            "file": "secondary/case_studies/ana.md", "template": "trade_off_card"}
+
+    def generate(prompt: str) -> str:
+        calls.append(prompt)
+        if prompt.startswith("Rewrite this post topic title"):
+            return rewrite
+        if "Suggest" in prompt:
+            return json.dumps([{**fact, "title": topics_title}])
+        return json.dumps([fact])
+
+    generate.calls = calls  # type: ignore[attr-defined]
+    return generate
+
+
+class BannedTopicAndBriefTests(HypeTest):
+    def rewrites(self, llm) -> int:
+        return sum(c.startswith("Rewrite this post topic title") for c in llm.calls)
+
+    def test_suggested_title_is_rewritten_once(self) -> None:
+        llm = topic_llm()
+        [topic] = cp.suggest_topics(self.kb, llm)
+        self.assertEqual(topic["title"], "Ana's Side Project Journey")
+        self.assertEqual(topic["original_title"], "Side Hustle Journey")
+        self.assertNotIn("warning", topic)
+        self.assertEqual(self.rewrites(llm), 1)
+        self.assertIn('"Hustle"', llm.calls[1])  # the rewrite prompt names what was found
+
+    def test_title_still_banned_after_rewrite_gives_warning(self) -> None:
+        llm = topic_llm(rewrite="Side Hustles That Work")
+        [topic] = cp.suggest_topics(self.kb, llm)
+        self.assertEqual(self.rewrites(llm), 1)  # once, never twice
+        self.assertIn("title: Hustles", topic["warning"])
+
+    def test_clean_title_is_not_rewritten(self) -> None:
+        llm = topic_llm(topics_title="Templates take time")
+        cp.suggest_topics(self.kb, llm)
+        self.assertEqual(self.rewrites(llm), 0)
+
+    def test_free_text_topic_brief_is_rewritten(self) -> None:
+        llm = topic_llm()
+        brief = cp.create_brief("Side Hustle Journey", self.kb, "trade_off_card", "both", llm)
+        self.assertIn("# Brief: Ana's Side Project Journey", brief)
+        self.assertEqual(cp.banned_in_brief(brief, self.kb), [])
+        self.assertEqual(self.rewrites(llm), 1)
+
+    def test_checked_suggestion_is_not_rewritten_again_in_brief(self) -> None:
+        llm = topic_llm(rewrite="Side Hustles That Work")
+        [topic] = cp.suggest_topics(self.kb, llm)
+        brief = cp.create_brief(topic, self.kb, "trade_off_card", "both", llm)
+        self.assertEqual(self.rewrites(llm), 1)
+        self.assertEqual(cp.banned_in_brief(brief, self.kb), ["Hustles"])
+
+    def test_brief_check_skips_its_own_do_not_use_list(self) -> None:
+        brief = cp.create_brief("Templates take time", self.kb, "trade_off_card", "both", topic_llm())
+        self.assertIn("- hustle", brief)  # the reminder list is in the brief...
+        self.assertEqual(cp.banned_in_brief(brief, self.kb), [])  # ...but is not a hit
+
+    def test_review_warns_when_brief_still_has_banned_phrase(self) -> None:
+        llm = topic_llm(rewrite="Still a side hustle")
+        printed: list[str] = []
+        with mock.patch.object(cp, "OUTPUT_ROOT", self.tmp / "out"), \
+             mock.patch("builtins.input", side_effect=["q"]), \
+             mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            cli.review_brief("Side Hustle Journey", self.kb, "trade_off_card", "both", llm)
+        self.assertTrue(any(line.startswith("WARNING: banned phrase(s) in this brief: hustle") for line in printed))
+
+
+class DisclaimerSourceTests(HypeTest):
+    def remove_disclaimer(self) -> None:
+        brand = self.tmp / "kb" / "primary" / "brand_guidelines.md"
+        brand.write_text(BRAND.split("## Our disclaimer")[0], encoding="utf-8")
+
+    def test_prompt_contains_exact_brand_disclaimer(self) -> None:
+        prompt = build_prompt("Write a post", kb=self.kb)
+        self.assertIn(DISCLAIMER, prompt)
+        self.assertNotIn("informational purposes", prompt)  # old hard-coded fallback is gone
+
+    def test_missing_disclaimer_stops_with_clear_error(self) -> None:
+        self.remove_disclaimer()
+        brief = cp.save_output(BRIEF, self.tmp / "run" / "brief.md")
+        llm = scripted_llm(linkedin_post())
+        for call in (lambda: build_prompt("Write a post", kb=self.kb),
+                     lambda: cp.publish_post(brief, self.kb, "linkedin", llm),
+                     lambda: hc.load_rules(self.kb)):
+            with self.assertRaises(MissingDisclaimerError) as ctx:
+                call()
+            self.assertIn("brand_guidelines.md", str(ctx.exception))
+        self.assertEqual(llm.calls, [])
+
+    def test_cli_stops_before_any_llm_call(self) -> None:
+        self.remove_disclaimer()
+        with mock.patch.object(cli, "KnowledgeBase", return_value=self.kb), \
+             mock.patch.object(cli, "generate_text", side_effect=AssertionError("LLM called")):
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main(["--topic", "x"])
+        self.assertIn("No disclaimer found", str(ctx.exception))
 
 
 class CliArgsTests(unittest.TestCase):

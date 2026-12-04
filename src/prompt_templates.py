@@ -19,6 +19,29 @@ ANTI_SLOP_PHRASES = (
 )
 
 
+DISCLAIMER_SECTION = "Our disclaimer"
+
+
+class MissingDisclaimerError(ValueError):
+    """brand_guidelines.md has no disclaimer: we stop instead of using other wording."""
+
+
+def brand_disclaimer(items: list[dict]) -> str:
+    """The exact disclaimer: the '>' quote under '## Our disclaimer' in brand_guidelines.md.
+
+    This is the ONLY source of the disclaimer. Raises MissingDisclaimerError if it is missing.
+    """
+    for item in items:
+        body = item.get("sections", {}).get(DISCLAIMER_SECTION, "")
+        quote = " ".join(line.lstrip("> ").strip() for line in body.splitlines() if line.startswith(">"))
+        if quote.strip():
+            return quote.strip()
+    raise MissingDisclaimerError(
+        "No disclaimer found. Add it to knowledge_base/primary/brand_guidelines.md under "
+        f"'## {DISCLAIMER_SECTION}' as a quoted line ('> ...'). Nothing was generated."
+    )
+
+
 def _quoted(phrases: tuple[str, ...]) -> str:
     return ", ".join(f'"{p}"' for p in phrases)
 
@@ -63,6 +86,7 @@ def build_prompt(
     secondary = knowledge_base.load_collection("secondary")
     template_text = load_template(template_name, templates_dir=templates_dir)
 
+    disclaimer = brand_disclaimer(primary["items"])
     primary_text = _format_collection_items(primary)
     secondary_text = _format_collection_items(secondary)
 
@@ -89,5 +113,6 @@ def build_prompt(
 - Show real friction or trade-offs (time lost, slow traction, what fails first) instead of hype.
 - If you suggest visuals, keep them generic (anonymous people, desks, notes, product mock-ups). Never suggest a photo or likeness of a real, named person, including anyone from the case studies.
 - Keep the entire post under 200 words, with short 1–2 sentence paragraphs.
-- End with one specific question to the reader, followed on a new line by the exact disclaimer from Primary Knowledge Base (or: "Disclaimer: This post is for informational purposes only and should not be considered financial advice.").
+- End with one specific question to the reader, followed on a new line by this exact disclaimer, word for word:
+{disclaimer}
 """

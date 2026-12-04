@@ -1,7 +1,8 @@
 """HYPE CHECK (FR-006): rule-based checks on a generated post. No LLM.
 
 Checks: banned phrases, exact disclaimer, length/format, numbers grounded in the
-approved KB (or the brief), and "Visual:" lines that point at a real person.
+approved KB (or the brief), income promises to the reader, and "Visual:" lines
+that point at a real person.
 
 Standalone (e.g. for ChatGPT's Post B, card 7):
     python -m src.hype_check path/to/post.md --platform linkedin
@@ -15,13 +16,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .content_pipeline import (
+    all_banned_phrases,
     banned_phrases_from_kb,
-    disclaimer_from_kb,
+    find_banned,
     is_fact_source,
     load_approved_items,
 )
 from .knowledge_base import KnowledgeBase
-from .prompt_templates import ANTI_SLOP_PHRASES, BANNED_OPENERS
+from .prompt_templates import MissingDisclaimerError, brand_disclaimer
 
 # Limits from the FR-006 publish spec.
 LINKEDIN_WORDS = (120, 200)
@@ -50,6 +52,16 @@ _SLIDE = re.compile(r"^[#*_ \t]*slide[ \t]+(\d+)[ \t]*[:.\-–][ \t]*[*_]*[ \t]*
                     re.IGNORECASE | re.MULTILINE)
 _CAPTION = re.compile(r"^[#*_\s]*caption\s*:[*_]*\s*", re.IGNORECASE | re.MULTILINE)
 _VISUAL = re.compile(r"^[*_\s-]*visual\s*:[*_]*\s*(.*)$", re.IGNORECASE)
+_SECOND_PERSON = re.compile(r"\b(you|your|yours|you're|you'll|you’re|you’ll)\b", re.IGNORECASE)
+_INCOME_WORD = re.compile(r"\b(earn\w*|mak(e|es|ing)|income\w*|revenue\w*)\b", re.IGNORECASE)
+_MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(k|dollars?|euros?|pounds?|usd|eur)\b", re.IGNORECASE)
+# Promise wording without "you": "Templates can lead to earning $2,000 monthly".
+_MODAL = r"\b(can|could|will|may|might|would)\b"
+_PROMISE = re.compile(
+    _MODAL + r"(?:\s+[\w'’-]+){0,3}?\s+(earn\w*|mak(?:e|es|ing)|generat\w*|bring(?:s|ing)?\s+in|income\w*|revenue\w*)\b",
+    re.IGNORECASE,
+)
+_PER_MONTH = re.compile(r"\b(per|a|each|every)\s+month\b|\bmonthly\b", re.IGNORECASE)
 _LIKENESS = re.compile(r"\b(portrait|headshot|likeness|selfie)s?\b", re.IGNORECASE)
 _PHOTO_OF_PERSON = re.compile(
     r"\b(photo|picture|image|shot)s?\s+of\s+(her|him|them|the\s+(founder|creator|author|coach|recruiter))\b",
@@ -113,15 +125,10 @@ def load_rules(kb: KnowledgeBase, brief_text: str = "") -> Rules:
     """Banned phrases (brand guidelines + prompt_templates anti-slop list), the exact
     disclaimer, case-study people and the numbers allowed (fact files + brief)."""
     items = load_approved_items(kb)
-    banned = banned_phrases_from_kb(items)
-    if not banned:
+    if not banned_phrases_from_kb(items):
         raise ValueError("No banned phrases found in brand_guidelines.md ('Banned words and phrases').")
-    disclaimer = disclaimer_from_kb(items)
-    if not disclaimer:
-        raise ValueError("No disclaimer found in brand_guidelines.md ('Our disclaimer').")
-    for phrase in (*ANTI_SLOP_PHRASES, *BANNED_OPENERS):
-        if phrase.lower() not in (b.lower() for b in banned):
-            banned.append(phrase)
+    banned = all_banned_phrases(items)
+    disclaimer = brand_disclaimer(items)  # raises MissingDisclaimerError if missing
     known: set[str] = numbers_in(brief_text)
     for item in items:
         if is_fact_source(item):
@@ -162,23 +169,11 @@ def _quote(items: list[str], limit: int = 5) -> str:
     return shown + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
 
 
-def _banned_pattern(phrase: str) -> re.Pattern:
-    """Case-insensitive, whole-word start, '-' or space interchangeable, any ending
-    ('hustle' also catches 'hustler'; 'six-figure' also catches 'six figures')."""
-    parts = [re.escape(p) for p in re.split(r"[\s\-]+", phrase.strip())]
-    return re.compile(r"\b" + r"[\s\-]+".join(parts) + r"\w*", re.IGNORECASE)
-
-
 # ------------------------------------------------------------------- the checks
 
 
 def check_banned(text: str, rules: Rules) -> CheckResult:
-    hits = []
-    tags = [t.lower() for t in hashtags(text)]
-    for phrase in rules.banned:
-        hits += [m.group(0) for m in _banned_pattern(phrase).finditer(text)]
-        squashed = re.sub(r"[\s\-]+", "", phrase.lower())
-        hits += [t for t in tags if squashed in t and not _banned_pattern(phrase).search(t)]  # '#SideHustle'
+    hits = find_banned(text, rules.banned)
     if hits:
         return CheckResult("Banned phrases", False, f"Found: {_quote(hits)}")
     return CheckResult("Banned phrases", True, f"None of {len(rules.banned)} banned phrases used")
@@ -217,6 +212,42 @@ def check_numbers(text: str, rules: Rules) -> CheckResult:
     if estimates:
         detail += f"; marked (estimate): {_quote(estimates)}"
     return CheckResult("Numbers grounded in KB", True, detail)
+
+
+def sentences(text: str) -> list[str]:
+    """Sentences, split at . ! ? and at line breaks (slides and captions are line-based)."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
+    return [p.strip() for p in parts if re.search(r"\w", p)]
+
+
+def _attributed(promise: re.Match, sentence: str, people: list[str]) -> bool:
+    """True if the modal's subject is a case-study person: 'Alex could earn', 'Ana's shop would make'.
+    A comma breaks it, so 'Like Alex, templates can earn ...' is still a promise."""
+    before = sentence[: promise.start()].rstrip()
+    return any(re.search(rf"\b{re.escape(name)}(?:['’]s)?(?:\s+\w+)?$", before, re.IGNORECASE)
+               for name in people)
+
+
+def check_income_promise(text: str, rules: Rules | None = None) -> CheckResult:
+    """income_promise: a sentence with a money amount or 'per month' / 'a month' / 'monthly' AND either
+    - you/your + earn/make/income/revenue ("you can earn $2,000 monthly"), or
+    - promise wording: can/could/will/may/might/would + earn/make/generate/bring in/income/revenue
+      ("templates can lead to earning $2,000 monthly"), unless the modal's subject is a case-study
+      person ("Alex could earn ...", "Ana's shop would make ...")."""
+    people = rules.people if rules else []
+    bad = []
+    for sentence in sentences(remove_disclaimer(text, rules.disclaimer) if rules else text):
+        if not (_MONEY.search(sentence) or _PER_MONTH.search(sentence)):
+            continue
+        to_reader = _SECOND_PERSON.search(sentence) and _INCOME_WORD.search(sentence)
+        promises = [m for m in _PROMISE.finditer(sentence) if not _attributed(m, sentence, people)]
+        if to_reader or promises:
+            bad.append(sentence)
+    if bad:
+        return CheckResult("Income promise (income_promise)", False,
+                           "Promises income; keep the result attributed to the person (past tense): "
+                           + _quote(bad))
+    return CheckResult("Income promise (income_promise)", True, "No sentence promises the reader income")
 
 
 def visual_lines(text: str) -> list[str]:
@@ -356,6 +387,7 @@ def check_post(text: str, platform: str, rules: Rules) -> list[CheckResult]:
     else:
         raise ValueError(f"Unknown platform: {platform}. Use 'linkedin' or 'instagram'.")
     results.append(check_numbers(text, rules))
+    results.append(check_income_promise(text, rules))
     results.append(check_visuals(text, rules))
     return results
 
@@ -417,7 +449,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     brief_text = args.brief.read_text(encoding="utf-8") if args.brief else ""
-    rules = load_rules(KnowledgeBase(args.kb), brief_text)
+    try:
+        rules = load_rules(KnowledgeBase(args.kb), brief_text)
+    except MissingDisclaimerError as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 2
     results = check_post(args.post.read_text(encoding="utf-8"), args.platform, rules)
     report_path = args.report or args.post.with_name(f"{args.post.stem}_hype_report.md")
     report_path.write_text(render_report([(args.post.name, results, "")]), encoding="utf-8")

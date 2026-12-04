@@ -16,7 +16,13 @@ from typing import Callable
 from .case_collector import slugify
 from .knowledge_base import KnowledgeBase, is_approved
 from .llm_integration import generate_text, save_output
-from .prompt_templates import ANTI_SLOP_PHRASES, BANNED_OPENERS, DEFAULT_TEMPLATE_MAP, load_template
+from .prompt_templates import (
+    ANTI_SLOP_PHRASES,
+    BANNED_OPENERS,
+    DEFAULT_TEMPLATE_MAP,
+    brand_disclaimer,
+    load_template,
+)
 from .prompt_templates import build_prompt as _build_kb_prompt
 
 Generator = Callable[[str], str]
@@ -173,14 +179,52 @@ def clean_topic(raw: dict, items: list[dict]) -> dict:
     return topic
 
 
+def _retitle_prompt(title: str, hits: list[str], phrases: list[str]) -> str:
+    return f"""Rewrite this post topic title for The Know How so it uses none of these
+words or phrases (any case, any form): {", ".join(f'"{p}"' for p in phrases)}.
+It currently uses: {", ".join(f'"{h}"' for h in hits)}.
+Keep the meaning and the person's name. Max 8 words. Plain, calm, no hype.
+
+Title: {title}
+
+Answer with ONLY the new title, no quotes."""
+
+
+def check_topic_banned(topic: dict, phrases: list[str], generate: Generator) -> dict:
+    """Banned-phrase check on a topic's title and angle.
+
+    A banned title is rewritten ONCE by the LLM. Anything still banned after that
+    (title, or the angle, which is not rewritten) is put in topic['warning'].
+    A topic that was already checked is returned unchanged (never rewritten twice).
+    """
+    if "banned_checked" in topic:
+        return topic
+    topic = {**topic, "banned_checked": True}
+    title_hits = find_banned(topic["title"], phrases)
+    if title_hits:
+        new_title = strip_fences(generate(_retitle_prompt(topic["title"], title_hits, phrases)))
+        new_title = new_title.splitlines()[0].strip().strip('"“”') if new_title.strip() else ""
+        if new_title:
+            topic["original_title"], topic["title"] = topic["title"], new_title
+    still = [f"title: {h}" for h in find_banned(topic["title"], phrases)]
+    still += [f"angle: {h}" for h in find_banned(topic.get("angle", ""), phrases)]
+    if still:
+        topic["warning"] = "Banned phrase(s) still present: " + ", ".join(still)
+    else:
+        topic.pop("warning", None)
+    return topic
+
+
 def suggest_topics(kb: KnowledgeBase, generate: Generator = generate_text, count: int = 3) -> list[dict]:
-    """MONITOR: one LLM call -> `count` topic ideas from the approved KB only."""
+    """MONITOR: one LLM call -> `count` topic ideas from the approved KB only.
+    Titles with a banned phrase get one automatic rewrite (one extra LLM call each)."""
     items = load_approved_items(kb)
     if not items:
         raise FileNotFoundError("No approved knowledge-base documents to build topics from.")
     raw = parse_json_list(generate(_topics_prompt(items, count)))
-    topics = [clean_topic(entry, items) for entry in raw if entry.get("title")]
-    return topics[:count]
+    topics = [clean_topic(entry, items) for entry in raw if entry.get("title")][:count]
+    phrases = all_banned_phrases(items)
+    return [check_topic_banned(topic, phrases, generate) for topic in topics]
 
 
 def run_case_collector() -> int:
@@ -210,14 +254,31 @@ def banned_phrases_from_kb(items: list[dict]) -> list[str]:
     return []
 
 
-def disclaimer_from_kb(items: list[dict]) -> str:
-    """The exact disclaimer sentence (the '>' quote under 'Our disclaimer'), or ''."""
-    for item in items:
-        body = item.get("sections", {}).get("Our disclaimer", "")
-        quote = " ".join(line.lstrip("> ").strip() for line in body.splitlines() if line.startswith(">"))
-        if quote:
-            return quote.strip()
-    return ""
+def all_banned_phrases(items: list[dict]) -> list[str]:
+    """Brand-guideline banned phrases + the anti-slop phrases and openers in prompt_templates.py."""
+    banned = banned_phrases_from_kb(items)
+    for phrase in (*ANTI_SLOP_PHRASES, *BANNED_OPENERS):
+        if phrase.lower() not in (b.lower() for b in banned):
+            banned.append(phrase)
+    return banned
+
+
+def banned_pattern(phrase: str) -> re.Pattern:
+    """Case-insensitive, whole-word start, '-' or space interchangeable, any ending
+    ('hustle' also catches 'hustler'; 'six-figure' also catches 'six figures')."""
+    parts = [re.escape(p) for p in re.split(r"[\s\-]+", phrase.strip())]
+    return re.compile(r"\b" + r"[\s\-]+".join(parts) + r"\w*", re.IGNORECASE)
+
+
+def find_banned(text: str, phrases: list[str]) -> list[str]:
+    """Banned phrases found in `text`, as written there (also inside hashtags: '#SideHustle')."""
+    hits: list[str] = []
+    tags = [t.lower() for t in re.findall(r"(?<![\w&])#\w+", text)]
+    for phrase in phrases:
+        hits += [m.group(0) for m in banned_pattern(phrase).finditer(text)]
+        squashed = re.sub(r"[\s\-]+", "", phrase.lower())
+        hits += [t for t in tags if squashed in t and not banned_pattern(phrase).search(t)]
+    return hits
 
 
 def what_did_not_work(item: dict | None) -> list[str]:
@@ -254,7 +315,8 @@ Answer with ONLY a JSON list holding one object:
 def resolve_topic(topic: str | dict, items: list[dict], generate: Generator) -> dict:
     """Turn a topic (free text or a suggestion) into a cleaned topic dict."""
     if isinstance(topic, dict):
-        return clean_topic(topic, items)
+        kept = {k: topic[k] for k in ("banned_checked", "warning", "original_title") if k in topic}
+        return {**clean_topic(topic, items), **kept}
     raw = parse_json_list(generate(_angle_prompt(topic, items)))
     return clean_topic({**(raw[0] if raw else {}), "title": topic}, items)
 
@@ -303,7 +365,18 @@ def create_brief(
     if platform not in PLATFORMS:
         raise ValueError(f"Unknown platform: {platform}. Choose from {PLATFORMS}.")
     items = load_approved_items(kb)
-    return render_brief(resolve_topic(topic, items, generate), items, template_name, platform)
+    resolved = check_topic_banned(resolve_topic(topic, items, generate), all_banned_phrases(items), generate)
+    return render_brief(resolved, items, template_name, platform)
+
+
+BANNED_LIST_HEADING = "## Banned phrases (do not use)"
+
+
+def banned_in_brief(brief_text: str, kb: KnowledgeBase) -> list[str]:
+    """Banned phrases used in a brief (its own 'do not use' list is skipped)."""
+    head, _, rest = brief_text.partition(BANNED_LIST_HEADING)
+    after_list = rest.split("\n## ", 1)[1] if "\n## " in rest else ""
+    return find_banned(head + "\n" + after_list, all_banned_phrases(load_approved_items(kb)))
 
 
 def topic_title(topic: str | dict) -> str:
@@ -412,7 +485,7 @@ def _publish_prompt(
     """Prompt for one platform's post from the approved brief, template and approved KB."""
     template_name = brief_field(brief_text, "Template")
     template = load_template(template_name if template_name in TEMPLATES else TEMPLATES[0])
-    banned = banned_phrases_from_kb(items) + list(ANTI_SLOP_PHRASES)
+    banned = all_banned_phrases(items)
     fix = ""
     if fix_instructions:
         fix = f"""
@@ -439,11 +512,14 @@ def _publish_prompt(
   If you really need a rough figure, write "(estimate)" right after it. Never invent numbers.
 - Include one honest detail about effort, time or what did not work (see the brief).
 - Write as The Know How ("we"); do not tell someone else's story as ours.
+- Never turn a case's result into a promise to the reader. Results stay attributed to the
+  person ("Alex earned $2,000 a month"), never "you can earn $2,000", "your income could reach..."
+  or "templates can lead to earning $2,000 monthly".
 - Never start with: {", ".join(f'"{o}"' for o in BANNED_OPENERS)}.
 - Never use these words or phrases (any case), also not in titles or hashtags,
   even if the brief's title uses one: {", ".join(f'"{b}"' for b in banned)}.
 - Disclaimer, word for word:
-{disclaimer_from_kb(items)}
+{brand_disclaimer(items)}
 
 ## {PLATFORM_FORMATS[platform]}
 {fix}

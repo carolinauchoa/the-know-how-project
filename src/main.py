@@ -23,8 +23,10 @@ from .content_pipeline import (
     TEMPLATES,
     Generator,
     approve_brief,
+    banned_in_brief,
     brief_is_approved,
     create_brief,
+    load_approved_items,
     mark_post,
     platforms_for,
     publish_post,
@@ -37,6 +39,7 @@ from .content_pipeline import (
 )
 from .knowledge_base import KnowledgeBase
 from .llm_integration import generate_text
+from .prompt_templates import MissingDisclaimerError, brand_disclaimer
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,6 +75,10 @@ def show_topics(topics: list[dict]) -> None:
         print(f"    Angle:    {topic['angle']}")
         print(f"    Fact:     {topic['key_fact']}  ({topic['source']})")
         print(f"    Template: {topic['template']}")
+        if topic.get("original_title"):
+            print(f"    (title rewritten, was: {topic['original_title']})")
+        if topic.get("warning"):
+            print(f"    WARNING: {topic['warning']}")
 
 
 def pick_topics(kb: KnowledgeBase, generate: Generator) -> list[dict]:
@@ -110,7 +117,10 @@ def review_brief(
     Returns the approved brief's path, or None if left as draft."""
     path = save_brief(create_brief(topic, kb, template, platform, generate), topic_title(topic))
     while True:
-        print(f"\n{'=' * 60}\n{path}\n{'=' * 60}\n{path.read_text(encoding='utf-8')}")
+        text = path.read_text(encoding="utf-8")
+        print(f"\n{'=' * 60}\n{path}\n{'=' * 60}\n{text}")
+        if hits := banned_in_brief(text, kb):
+            print(f"WARNING: banned phrase(s) in this brief: {', '.join(hits)}. Edit or regenerate before approving.")
         choice = input("[a]pprove / [e]dit / [r]egenerate / [q]uit: ").strip().lower()
         if choice == "a":
             approve_brief(path)
@@ -229,6 +239,10 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     generate = partial(generate_text, provider=args.provider, model=args.model)
     kb = KnowledgeBase()
+    try:
+        brand_disclaimer(load_approved_items(kb))  # stop before any LLM call if it is missing
+    except MissingDisclaimerError as err:
+        raise SystemExit(f"Error: {err}") from None
     if args.brief:
         publish_and_check(args.brief, kb, args.platform, generate)
         return
