@@ -14,26 +14,29 @@ A small test we run **before** building the full project. It checks whether our 
 If this is true, the project is worth building. If not, we fix it now, before spending two weeks on it.
 
 ### What we build for the PoC
-Only three things:
 
-1. **Two small text files** with our information:
-   - `brand_guidelines.md`: how we write, banned words, the disclaimer we always add
-   - `team_stories.md`: one real story from us, with real numbers
-2. **One Python script** (`poc.py`) that:
-   - reads the two files
-   - adds them to a request to the AI
-   - sends the request to the AI (LLM API)
-   - prints **one LinkedIn post**
-3. **One comparison:** we send the same request to ChatGPT, without our files, and compare the two posts.
+1. **The knowledge base** (`knowledge_base/`):
+   - `primary/brand_guidelines.md`: how we write, banned words, visual direction, the disclaimer we always add
+   - `primary/team_stories.md`: **only our own stories** (one of us, or a real HR client, anonymised). The AI presents anything here as our experience, so public stories never go here. While the file holds only its instruction comment, it is skipped.
+   - `secondary/case_studies/`: real public case studies, one file each, with the source. Only files marked `status: approved` are used.
+2. **A case collector** (`src/case_collector.py`) that searches the web for real stories and saves each one as a `status: draft` file in `secondary/case_studies/`. One of us checks every fact against the source, then changes it to `status: approved`. Drafts never reach the AI.
+3. **One Python script** (`poc.py`) that:
+   - reads the brand guidelines and the approved case studies
+   - adds them to a request to the AI (OpenAI or Anthropic, chosen in `.env`)
+   - writes **one LinkedIn post** and **one Instagram carousel** (7 slides + caption)
+   - prints them and saves them to `outputs/post_A_linkedin.md` and `outputs/post_A_instagram.md`
+4. **One comparison:** we send the same request to ChatGPT, without our files, and compare the posts.
 
 ### The request we use
-> "Write a LinkedIn post with 3 product ideas an HR professional could create from their experience to earn extra money."
+> "Write a LinkedIn post / an Instagram carousel with 3 product ideas an HR professional could create from their experience to earn extra money."
+
+The topic is the same for both platforms; only the format changes.
 
 ### How it works
 
 ```
-WITH our files:     our 2 files + request  →  AI (our script)  →  Post A
-WITHOUT our files:  request only           →  ChatGPT          →  Post B
+WITH our files:     knowledge base + request  →  AI (poc.py)  →  Post A (LinkedIn + Instagram)
+WITHOUT our files:  request only              →  ChatGPT      →  Post B
 
 Then we compare Post A and Post B.
 ```
@@ -48,11 +51,14 @@ We check Post A against 5 questions:
 | 3 | Is it responsible? | it includes our disclaimer |
 | 4 | Does it sound like us? | both of us recognise our voice (we read the posts without knowing which is which) |
 | 5 | Is it honest? | it mentions the effort or what didn't work, not only the good side |
+| 6 | Does it respect real people? | it credits the case study to the real person with the source, never as our story, and its visuals are generic (never a photo of that person) |
 
-**The PoC works if:** Post A passes all 5 questions **and** Post B (ChatGPT) fails at least 2.
+**The PoC works if:** Post A passes all 6 questions **and** Post B (ChatGPT) fails at least 2.
 
 ### What we leave for later (the MVP)
-The PoC does **not** include: the full knowledge bases, Instagram carousels, the other prompt templates, the automatic hype check or the feedback round. These come after the PoC.
+The PoC does **not** include: the automatic hype check or the feedback round. These come after the PoC.
+
+Already started for the MVP, in `src/`: a knowledge-base loader (`knowledge_base.py`), prompt templates (`prompt_templates.py` with the formats in `templates/`: trade-off card, bias breakdown, claim vs. reality carousel) and an LLM wrapper (`llm_integration.py`). `python -m src.main` prints the full prompt the pipeline builds, as a smoke test.
 
 ### What happens after the PoC
 - **It works:** we build the full project on top of the same idea.
@@ -70,9 +76,27 @@ _Fill in after the test: Post A, Post B, the score for each question, and what w
 ```bash
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install openai anthropic markdown python-dotenv
-cp .env.example .env            # add your API key here (never commit .env)
-python poc.py
+pip install -r requirements.txt
+cp .env.example .env            # add your API key + LLM_PROVIDER (never commit .env)
+
+python poc.py                   # LinkedIn post + Instagram carousel → outputs/
+python poc.py linkedin          # only LinkedIn
+python poc.py instagram         # only Instagram
+```
+
+To collect new case studies (needs `OPENAI_API_KEY`):
+
+```bash
+python src/case_collector.py                       # default queries
+python src/case_collector.py --query "recruiter sells interview guide side income"
+```
+
+Then open each new draft in `knowledge_base/secondary/case_studies/`, check it against the source, and set `status: approved`.
+
+To check the MVP pipeline's prompt:
+
+```bash
+python -m src.main
 ```
 
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)

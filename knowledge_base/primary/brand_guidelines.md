@@ -22,6 +22,7 @@
 - Do not use images that imply guaranteed earnings, effortless success or a lifestyle we cannot substantiate.
 - Avoid visible brand logos, copyrighted artwork, watermarks and invented testimonials. Do not put important words in an image unless the text has been checked carefully.
 - Use inclusive, believable representation of professionals. When an image depicts a real person or client, obtain permission before publishing it.
+- Never use or suggest a photo, portrait or likeness of a person from an external case study. Illustrate their story with generic scenes instead: anonymous hands at work, a desk with notes, a simple product mock-up.
 - For a LinkedIn post, prefer one strong image or a simple, readable carousel. Keep visual claims consistent with the written post and its disclaimer.
 
 ## Banned words and phrases

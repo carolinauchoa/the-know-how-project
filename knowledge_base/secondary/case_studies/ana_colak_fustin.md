@@ -1,8 +1,14 @@
+---
 status: approved
+name: Ana Colak Fustin
+source_url: https://sidehustleschool.com/episode/1858/
+source_cited_by_search: added by hand
+collected: 2026-12-03
+---
 
 # Ana Colak Fustin - resume templates from recruitment know-how
 
-Source: Side Hustle School, episode 1858 - [https://sidehustleschool.com/episode/1858/](https://sidehustleschool.com/episode/1858/)
+Source: Side Hustle School, episode 1858 - https://sidehustleschool.com/episode/1858/
 
 - **Who was involved:** Ana Colak Fustin. Career in recruitment and job search. Day job at a British-headquartered bank, leading a team that helps employees move into internal roles. Has worked with candidates from fresh graduates to experienced VPs.
 - **What she created:** Minimalist, functional resume templates, plus job search tips and an editing manual. She chose minimalist designs because most templates she found were "overly designed".

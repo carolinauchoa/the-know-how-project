@@ -44,7 +44,10 @@ COMMON_RULES = """- Write as The Know How, in a warm first-person voice ("we").
   a realistic price range, and one way to test demand BEFORE building it.
 - Use ONLY numbers that appear in the case studies. If you need a number that is
   not there, write "estimate" next to it. Never invent sales or income.
-- Never use the banned phrases."""
+- Never use the banned phrases.
+- Visuals must be generic: anonymous people, hands, desks, notes, simple product
+  mock-ups. Never suggest a photo, portrait or likeness of a real, named person
+  (including anyone from the case studies)."""
 
 # Format rules per platform
 PLATFORMS = {
@@ -66,7 +69,8 @@ PLATFORMS = {
 - Slides 3-5: one product idea per slide (product, for whom, effort, price, how to test).
 - Slide 6: the honest reality check (what it really takes).
 - Slide 7: a call to action (save / share / comment) + the mandatory disclaimer, word for word.
-- For each slide, add one line "Visual:" with a simple idea for the image.
+- For each slide, add one line "Visual:" with a simple, generic idea for the image
+  (no real or named person, never "a photo of <name>").
 - After the slides, write "Caption:" with a caption of max 80 words, ending with
   one question and max 5 hashtags.""",
         "output": "outputs/post_A_instagram.md",

@@ -5,9 +5,8 @@ from .content_pipeline import build_prompt
 
 def main() -> None:
     """Run a minimal pipeline smoke test."""
-    print(build_prompt("Project overview", "Add source material here."))
+    print(build_prompt("Project overview"))
 
 
 if __name__ == "__main__":
     main()
-

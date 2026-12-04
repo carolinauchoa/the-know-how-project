@@ -20,7 +20,7 @@ def _format_collection_items(collection_payload: dict) -> str:
     blocks: list[str] = []
     for item in items:
         path = item.get("path", "unknown")
-        content = item.get("content", "")
+        content = item.get("text", "")
         blocks.append(f"### Source: {path}\n{content}")
     return "\n\n".join(blocks)
 
@@ -68,6 +68,7 @@ def build_prompt(
 - NEVER use unverified percentages or dollar ranges unless they appear verbatim in the Knowledge Base above. If mentioning a rough figure, write "(estimate)" right next to it.
 - BANNED AI SLOP PHRASES: "highlights a significant opportunity", "at an all-time high", "Before diving in", "leverage their skills", "game-changer", "unlock", "navigate", "tailored solutions", "ongoing revenue".
 - Show real friction or trade-offs (time lost, slow traction, what fails first) instead of hype.
+- If you suggest visuals, keep them generic (anonymous people, desks, notes, product mock-ups). Never suggest a photo or likeness of a real, named person, including anyone from the case studies.
 - Keep the entire post under 200 words, with short 1–2 sentence paragraphs.
 - End with one specific question to the reader, followed on a new line by the exact disclaimer from Primary Knowledge Base (or: "Disclaimer: This post is for informational purposes only and should not be considered financial advice.").
 """

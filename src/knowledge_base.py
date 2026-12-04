@@ -1,7 +1,27 @@
 """Local knowledge-base storage helpers."""
 
+import re
 from pathlib import Path
 from src.document_processor import parse_markdown_sections, read_text
+
+
+# Collections whose documents must be human-reviewed before use. The case
+# collector writes `status: draft` files here; only `status: approved` ones load.
+REVIEWED_COLLECTIONS = {"secondary"}
+_APPROVED = re.compile(r"^status:\s*approved\s*$", re.MULTILINE)
+
+
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def has_content(text: str) -> bool:
+    """False if the document is blank or holds only HTML comments (instructions)."""
+    return bool(_HTML_COMMENT.sub("", text).strip())
+
+
+def is_approved(text: str) -> bool:
+    """True if the document carries a `status: approved` line."""
+    return bool(_APPROVED.search(text))
 
 
 class KnowledgeBase:
@@ -38,6 +58,12 @@ class KnowledgeBase:
             rel_path = str(path.relative_to(collection_path))
             try:
                 text = read_text(path)
+                if not has_content(text):
+                    warnings.append(f"Skipped empty document: {rel_path}")
+                    continue
+                if collection in REVIEWED_COLLECTIONS and not is_approved(text):
+                    warnings.append(f"Skipped unapproved document: {rel_path}")
+                    continue
                 sections = parse_markdown_sections(text) if path.suffix.lower() == ".md" else {"Content": text}
                 items.append(
                     {
