@@ -1,15 +1,73 @@
-"""Prompt templates used by the content pipeline."""
+from pathlib import Path
+from src.document_processor import read_text
+from src.knowledge_base import KnowledgeBase
 
-SYSTEM_PROMPT = """You are a careful knowledge-work assistant.
-Use the supplied source material as the primary authority, distinguish facts
-from suggestions, and say when information is missing or uncertain.
+TEMPLATES_DIR = Path("templates")
+
+DEFAULT_TEMPLATE_MAP = {
+    "claim_vs_reality": "claim_vs_reality_carousel.md",
+    "bias_breakdown": "bias_breakdown.md",
+    "trade_off_card": "trade_off_card.md",
+}
+
+
+def _format_collection_items(collection_payload: dict) -> str:
+    """Turn loaded KB collection items into readable Markdown blocks."""
+    items = collection_payload.get("items", [])
+    if not items:
+        return "(No documents found in this collection.)"
+
+    blocks: list[str] = []
+    for item in items:
+        path = item.get("path", "unknown")
+        content = item.get("content", "")
+        blocks.append(f"### Source: {path}\n{content}")
+    return "\n\n".join(blocks)
+
+
+def load_template(template_name: str, templates_dir: Path = TEMPLATES_DIR) -> str:
+    """Load a template by key (e.g. 'trade_off_card') or filename."""
+    filename = DEFAULT_TEMPLATE_MAP.get(template_name, template_name)
+    return read_text(templates_dir / filename)
+
+
+def build_prompt(
+    request: str,
+    *,
+    template_name: str = "trade_off_card",
+    kb: KnowledgeBase | None = None,
+    templates_dir: Path = TEMPLATES_DIR,
+) -> str:
+    """Inject Primary + Secondary KB context, template, and anti-slop voice rules."""
+    knowledge_base = kb or KnowledgeBase()
+    primary = knowledge_base.load_collection("primary")
+    secondary = knowledge_base.load_collection("secondary")
+    template_text = load_template(template_name, templates_dir=templates_dir)
+
+    primary_text = _format_collection_items(primary)
+    secondary_text = _format_collection_items(secondary)
+
+    return f"""You write content for The Know How, a personal brand.
+
+## Primary Knowledge Base (Brand Guidelines & Internal Stories - follow strictly)
+{primary_text}
+
+## Secondary Knowledge Base (External Case Studies & Reference Material)
+{secondary_text}
+
+## Selected Template Structure
+{template_text}
+
+## Task
+{request}
+
+## Brand Voice & Anti-Slop Rules (STRICT)
+- Write as The Know How in a warm first-person voice ("we", "our"). Never lecture the reader as "you" throughout the post.
+- Ground the post in at least one real detail or case study from the Primary or Secondary Knowledge Base above. Name the person or source in one short line—never invent statistics or claim someone else's story as our own.
+- NEVER open with "Did you know", "In today's fast-paced world", "Picture this", or a generic question. Start with one concrete, surprising observation or real number from the Knowledge Base.
+- NEVER use unverified percentages or dollar ranges unless they appear verbatim in the Knowledge Base above. If mentioning a rough figure, write "(estimate)" right next to it.
+- BANNED AI SLOP PHRASES: "highlights a significant opportunity", "at an all-time high", "Before diving in", "leverage their skills", "game-changer", "unlock", "navigate", "tailored solutions", "ongoing revenue".
+- Show real friction or trade-offs (time lost, slow traction, what fails first) instead of hype.
+- Keep the entire post under 200 words, with short 1–2 sentence paragraphs.
+- End with one specific question to the reader, followed on a new line by the exact disclaimer from Primary Knowledge Base (or: "Disclaimer: This post is for informational purposes only and should not be considered financial advice.").
 """
-
-CONTENT_PROMPT = """Create {content_type} for the following topic:
-
-{topic}
-
-Relevant source material:
-{source_material}
-"""
-
