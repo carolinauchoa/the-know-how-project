@@ -1,29 +1,29 @@
-Ana sold over 6,000 resume templates, earning about $2,500 a month on average. 
+Ana sold over 6,000 resume templates through her side hustle on Etsy.
 
-With her recruitment experience, she created minimalist resume templates to offer job seekers a functional format. It took her more than a year before she saw her first $1,000 month, which shows the learning curve in building an audience. Her journey highlights how HR professionals can translate their expertise into products. 
+As HR professionals, we possess a wealth of knowledge that can be turned into profitable products. Here are three ideas to consider:  
 
-Here are three product ideas you could explore:  
+1. **Resume Templates**  
+   **Who it’s for:** Job seekers at various levels.  
+   **Effort:** Estimated 2 months of design time.  
+   **Price range:** $10 - $25.  
+   **Test demand:** Share a few free samples on social media to gauge interest.  
 
-1. **Interview Preparation Guide**  
-   - **For:** Job seekers.  
-   - **Effort:** Estimated 20 hours to develop.  
-   - **Price Range:** $15-$30.  
-   - **Test Demand:** Offer a free webinar covering common interview questions.  
+2. **Interview Preparation Guides**  
+   **Who it’s for:** Candidates preparing for interviews in your industry.  
+   **Effort:** Estimated 15 hours to create content.  
+   **Price range:** $20 - $40.  
+   **Test demand:** Run a webinar or workshop on interview skills and collect feedback.  
 
-2. **Onboarding Checklist Template**  
-   - **For:** New hires and HR teams.  
-   - **Effort:** Estimated 15 hours to create.  
-   - **Price Range:** $10-$20.  
-   - **Test Demand:** Share a sample checklist on LinkedIn and gauge interest.  
+3. **Employee Onboarding Checklists**  
+   **Who it’s for:** New hires in organizations.  
+   **Effort:** Estimated 10 hours to compile best practices.  
+   **Price range:** $15 - $30.  
+   **Test demand:** Offer a free checklist in exchange for email subscriptions.  
 
-3. **Remote Work Best Practices**  
-   - **For:** Employees and managers.  
-   - **Effort:** Estimated 25 hours for research and writing.  
-   - **Price Range:** $25-$50.  
-   - **Test Demand:** Create a short e-book and offer it for free in exchange for feedback.  
+Ana took over a year to reach her first $1,000 month and faced steep competition. 
 
-Which of these ideas resonates with you?  
+Could one of these ideas resonate with your experiences in HR?  
 
 This is educational content, not financial advice. Results vary, and you are responsible for deciding what is right for you.  
 
-#SmallBusiness #CareerGrowth #SideHustle
+#HR #SideHustle #CareerDevelopment
