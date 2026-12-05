@@ -365,7 +365,7 @@ class IconTests(RendererTest):
         for banned in ("user", "person", "trophy", "rocket", "clock", "banknote", "dollar", "coin", "euro"):
             self.assertFalse([n for n in names if banned in n], banned)
         guidelines = (ir.PROJECT_ROOT / "knowledge_base/primary/brand_guidelines.md").read_text(encoding="utf-8")
-        line = next(l for l in guidelines.splitlines() if l.startswith("- **Icons:**"))
+        line = next(line for line in guidelines.splitlines() if line.startswith("- **Icons:**"))
         listed = set(re.search(r"only these: (.+?)\.", line).group(1).split(", "))
         self.assertEqual(listed, names)
         self.assertTrue((ir.PROJECT_ROOT / "assets/icons/LICENSE").exists())

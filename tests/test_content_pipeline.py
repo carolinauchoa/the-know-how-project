@@ -190,7 +190,7 @@ class MonitorTests(TempDirTest):
         lines = cp.source_lines(CASE_APPROVED)
         self.assertIn("Sales: Up to 400 templates a month.", lines)
         self.assertIn("Competition on Etsy is fierce.", lines)
-        self.assertFalse(any("not stated" in l or "approved" in l for l in lines))
+        self.assertFalse(any("not stated" in line or "approved" in line for line in lines))
 
     def test_bad_llm_answer_gives_no_topics(self) -> None:
         self.assertEqual(cp.suggest_topics(self.kb, lambda _p: "sorry, no JSON"), [])

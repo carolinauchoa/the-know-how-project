@@ -131,7 +131,7 @@ class FeedbackLoopTests(IterateTest):
                 mock.patch("builtins.print") as printed:
             cli.publish_and_check(self.brief, self.kb, "linkedin", llm, images=False, iterate_posts=True)
         lines = [" ".join(str(a) for a in c.args) for c in printed.call_args_list]
-        summaries = [l for l in lines if l.startswith("linkedin: ")]
+        summaries = [line for line in lines if line.startswith("linkedin: ")]
         self.assertEqual(summaries[0], "linkedin: READY (linkedin_v1.md)")
         self.assertTrue(summaries[1].startswith("linkedin: NOT READY (linkedin_v2b.md)"), summaries[1])
         self.assertIn("linkedin_v1.md stays the ready version", summaries[1])
@@ -228,7 +228,8 @@ class StoryAndFactCheckTests(IterateTest):
         self.items = cp.load_approved_items(self.kb)
 
     def test_story_follows_the_person_in_the_post(self) -> None:
-        names = lambda post: [i["path"] for i in cp.story_items(BRIEF, self.items, post)]
+        def names(post: str) -> list[str]:
+            return [i["path"] for i in cp.story_items(BRIEF, self.items, post)]
         self.assertEqual(names("Ana sold 400 templates."), ["secondary/case_studies/ana.md"])
         self.assertEqual(names("Simi sold 150 copies in 30 days."), ["secondary/case_studies/simi.md"])
         self.assertEqual(names("No name here."), ["secondary/case_studies/ana.md"])

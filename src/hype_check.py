@@ -313,7 +313,7 @@ def sentence_count(paragraph: str) -> int:
 def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
     results = []
     no_disclaimer = remove_disclaimer(text, rules.disclaimer)
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     hook = lines[0] if lines else ""
     results.append(CheckResult("Hook line has a number", bool(re.search(r"\d", hook)), f'Hook: "{hook}"'))
@@ -335,7 +335,7 @@ def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
                                f"{len(tags)}: {' '.join(tags)}" if tags else "0"))
 
     # Ending: ... question line, disclaimer line, optional hashtag-only line.
-    tail = [l for l in lines if not re.fullmatch(r"(#\w+\s*)+", l)]
+    tail = [line for line in lines if not re.fullmatch(r"(#\w+\s*)+", line)]
     ends_ok = len(tail) >= 2 and _flat(tail[-1]) == _flat(rules.disclaimer) and tail[-2].endswith("?")
     detail = f'Last lines: "{tail[-2] if len(tail) > 1 else ""}" / "{tail[-1] if tail else ""}"'
     results.append(CheckResult("Ends with question + disclaimer", ends_ok, detail))
@@ -355,11 +355,11 @@ def split_instagram(text: str) -> tuple[list[dict], str]:
     for i, mark in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         lines = text[mark.end(): end].splitlines()
-        visuals = [m.group(1).strip() for l in lines if (m := _VISUAL.match(l))]
-        icons = [m.group(1).strip().strip("*_`\"'").lower() for l in lines if (m := _ICON.match(l))]
-        proofs = [m.group(1).strip() for l in lines if (m := _PROOF.match(l))]
-        rest = [l.strip() for l in lines if l.strip() and not _VISUAL.match(l) and not _ICON.match(l)
-                and not _PROOF.match(l) and l.strip() != "---"]
+        visuals = [m.group(1).strip() for line in lines if (m := _VISUAL.match(line))]
+        icons = [m.group(1).strip().strip("*_`\"'").lower() for line in lines if (m := _ICON.match(line))]
+        proofs = [m.group(1).strip() for line in lines if (m := _PROOF.match(line))]
+        rest = [line.strip() for line in lines if line.strip() and not _VISUAL.match(line) and not _ICON.match(line)
+                and not _PROOF.match(line) and line.strip() != "---"]
         title = mark.group(2).strip()
         if not title and rest:  # title written on the line below "Slide N:"
             title = rest.pop(0).strip("*_ ")
@@ -549,7 +549,7 @@ def tip_steps(text: str, platform: str, people: list[str] | None = None) -> list
                 steps += [p for p in parts if _is_reader_step(p, people)]
         return steps
     best: list[str] = []
-    lines = [l.strip() for l in text.splitlines()]
+    lines = [line.strip() for line in text.splitlines()]
     for i, line in enumerate(lines):
         if not line.endswith(":") or _STEP_LINE.match(line):
             continue
