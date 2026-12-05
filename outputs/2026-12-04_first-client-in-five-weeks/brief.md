@@ -1,0 +1,33 @@
+status: approved
+
+# Brief: First Client in Five Weeks
+
+- **Date:** 2026-12-04
+- **Persona / audience:** Professionals who want to turn useful experience into a small product or service. Assume they are capable, but may need a realistic first step.
+- **Angle:** Alex Benjamin earned $2,000 revenue per month, but working a full-time job and raising two young daughters left little time.
+- **Key fact:** not stated
+- **Source:** not stated
+- **Template:** claim_vs_reality
+- **Platform:** both
+
+## What didn't work (from the case)
+- not stated
+
+## Banned phrases (do not use)
+- passive income
+- financial freedom
+- guaranteed
+- get rich
+- easy money
+- effortless
+- secret formula
+- six-figure
+- hustle
+- make money while you sleep
+- foolproof
+- risk-free
+- overnight success
+
+## Rules
+- Use only facts from the knowledge base. If a fact is missing, write "not stated".
+- Never invent numbers.

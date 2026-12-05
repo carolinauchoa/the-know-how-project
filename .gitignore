@@ -19,6 +19,4 @@ dist/
 .mypy_cache/
 .vscode/settings.json
 
-# Generated runs (keep chosen examples in examples/)
-outputs/
 
