@@ -142,3 +142,25 @@ The feedback goes to every ready post of the run (each platform takes only the p
 Give feedback again for v3, v4…, or `d` when you are done. `--no-iterate` skips the question.
 
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)
+
+## How to run the Gradio demo (FR-010)
+
+From the project root:
+
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m src.app
+```
+
+Open the local URL printed in the terminal, usually `http://127.0.0.1:7860`.
+
+The demo follows the human-in-the-loop workflow:
+
+1. **Brief** — enter a topic, edit the generated brief, and approve it.
+2. **Post** — generate LinkedIn and Instagram content, run the real hype check,
+   and view the rendered cover and seven-slide gallery.
+3. **Feedback** — provide revision feedback, generate v2, and review the v1/v2
+   comparison.
+
+The CLI remains available through `python -m src.main`.
