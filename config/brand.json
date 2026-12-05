@@ -1,0 +1,156 @@
+{
+  "_comment": "Visual identity for rendered images (src/image_renderer.py). Keep in sync with the 'Visual identity' section of knowledge_base/primary/brand_guidelines.md. Every text colour is checked against its background (WCAG AA) when this file is loaded.",
+  "colours": {
+    "green": {
+      "hex": "#2F4A3A",
+      "name": "dark green"
+    },
+    "terracotta": {
+      "hex": "#C4673F",
+      "name": "terracotta"
+    },
+    "cream": {
+      "hex": "#F4EDE4",
+      "name": "cream"
+    },
+    "near_black": {
+      "hex": "#1E1E1E",
+      "name": "near-black"
+    }
+  },
+  "themes": {
+    "cover": {
+      "background": "green",
+      "text": "cream",
+      "number": "cream",
+      "accent": "terracotta",
+      "icon": "cream"
+    },
+    "content": {
+      "background": "cream",
+      "text": "near_black",
+      "number": "terracotta",
+      "accent": "terracotta",
+      "icon": "terracotta"
+    },
+    "reality": {
+      "background": "terracotta",
+      "text": "cream",
+      "number": "cream",
+      "accent": "cream",
+      "icon": "cream"
+    },
+    "closing": {
+      "background": "green",
+      "text": "cream",
+      "number": "cream",
+      "accent": "terracotta",
+      "icon": "cream"
+    }
+  },
+  "slide_themes": {
+    "1": "cover",
+    "6": "reality",
+    "7": "closing",
+    "default": "content"
+  },
+  "linkedin_cover_theme": "cover",
+  "font": {
+    "name": "Inter",
+    "headline": "assets/fonts/Inter-ExtraBold.ttf",
+    "number": "assets/fonts/Inter-Black.ttf",
+    "body": "assets/fonts/Inter-Medium.ttf",
+    "small": "assets/fonts/Inter-Regular.ttf",
+    "logo": "assets/fonts/Inter-SemiBold.ttf",
+    "licence": "SIL Open Font License 1.1 (assets/fonts/OFL.txt)"
+  },
+  "logo_text": "The Know How",
+  "tagline": "Grow what you know",
+  "icons": {
+    "font": "assets/icons/lucide.ttf",
+    "set": "Lucide 1.87.0",
+    "licence": "ISC (assets/icons/LICENSE)",
+    "allowed": {
+      "calendar": {
+        "codepoint": "e063",
+        "use_for": "dates, weeks, months, a deadline"
+      },
+      "hourglass": {
+        "codepoint": "e296",
+        "use_for": "how long something took, waiting, patience"
+      },
+      "handshake": {
+        "codepoint": "e5c0",
+        "use_for": "a first client, a deal, working with someone"
+      },
+      "message-circle": {
+        "codepoint": "e116",
+        "use_for": "feedback, a conversation, asking people"
+      },
+      "file-text": {
+        "codepoint": "e0cc",
+        "use_for": "a template, a document, a guide"
+      },
+      "pencil": {
+        "codepoint": "e1f9",
+        "use_for": "writing, editing, creating content"
+      },
+      "notebook-pen": {
+        "codepoint": "e596",
+        "use_for": "planning, notes, an outline"
+      },
+      "flask-conical": {
+        "codepoint": "e0d5",
+        "use_for": "testing an idea, an experiment"
+      },
+      "square-check": {
+        "codepoint": "e559",
+        "use_for": "a step done, a checklist, validation"
+      },
+      "search": {
+        "codepoint": "e151",
+        "use_for": "research, being found (SEO), looking closer"
+      },
+      "scale": {
+        "codepoint": "e212",
+        "use_for": "a trade-off, what you gain vs what you give up"
+      },
+      "layers": {
+        "codepoint": "e529",
+        "use_for": "many tasks at once, juggling job and family"
+      },
+      "book-open": {
+        "codepoint": "e05f",
+        "use_for": "learning, a course, a book"
+      },
+      "lightbulb": {
+        "codepoint": "e1c2",
+        "use_for": "an idea, an insight, a lesson"
+      },
+      "circle-alert": {
+        "codepoint": "e077",
+        "use_for": "a warning, what did not work, a reality check"
+      },
+      "eye": {
+        "codepoint": "e0ba",
+        "use_for": "what people do not see, the hidden part"
+      },
+      "sprout": {
+        "codepoint": "e1eb",
+        "use_for": "starting small, slow growth"
+      },
+      "footprints": {
+        "codepoint": "e3b9",
+        "use_for": "a first step, a next step"
+      },
+      "puzzle": {
+        "codepoint": "e29c",
+        "use_for": "fitting it around a day job, a missing piece"
+      },
+      "mountain": {
+        "codepoint": "e231",
+        "use_for": "a hard climb, a big challenge"
+      }
+    }
+  }
+}

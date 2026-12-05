@@ -34,6 +34,8 @@ name: Ana
 # Ana - resume templates
 
 - **Sales:** Up to 400 templates a month.
+- **Time to first sale:** about five weeks until first client, while working a full‑time job.
+- **Hours spent:** not stated
 - **What was difficult or did not work:**
   - She had to learn SEO.
   - Competition on Etsy is fierce.
@@ -158,6 +160,37 @@ class MonitorTests(TempDirTest):
                                 "angle": "Ana sold 400 a month; most people quit before month 3."}, items)
         self.assertEqual(topic["key_fact"], "Up to 400 templates a month.")
         self.assertEqual(topic["angle"], "not stated")
+
+    FIRST_SALE = "Time to first sale: about five weeks until first client, while working a full\u2011time job."
+
+    def test_plain_hyphen_and_quotes_still_match(self) -> None:
+        """Regression: the case file has "full\u2011time" (U+2011); the LLM typed "full-time"."""
+        items = cp.load_approved_items(self.kb)
+        topic = cp.clean_topic({"title": "T", "file": self.ANA,
+                                "key_fact": "'while working a full-time job'"}, items)
+        self.assertEqual(topic["source"], self.ANA)
+        self.assertNotEqual(topic["key_fact"], "not stated")
+
+    def test_reworded_fact_uses_the_source_line(self) -> None:
+        """Regression: "Key fact: not stated" in the brief when the LLM reworded the fact."""
+        items = cp.load_approved_items(self.kb)
+        topic = cp.clean_topic({"title": "First client in five weeks", "file": self.ANA, "angle": "a",
+                                "key_fact": "Ana found her first client after about five weeks"}, items)
+        self.assertEqual(topic["source"], self.ANA)
+        self.assertEqual(topic["key_fact"], self.FIRST_SALE)  # the file's words, not the LLM's
+
+    def test_reworded_fact_with_other_number_is_not_matched(self) -> None:
+        items = cp.load_approved_items(self.kb)
+        for fact in ("Ana found her first client after 3 weeks", "Ana sold 500 templates a month",
+                     "Ana enjoyed cooking pasta"):
+            topic = cp.clean_topic({"title": "T", "file": self.ANA, "key_fact": fact}, items)
+            self.assertEqual(topic["key_fact"], "not stated", fact)
+
+    def test_source_lines_skip_front_matter_and_not_stated(self) -> None:
+        lines = cp.source_lines(CASE_APPROVED)
+        self.assertIn("Sales: Up to 400 templates a month.", lines)
+        self.assertIn("Competition on Etsy is fierce.", lines)
+        self.assertFalse(any("not stated" in l or "approved" in l for l in lines))
 
     def test_bad_llm_answer_gives_no_topics(self) -> None:
         self.assertEqual(cp.suggest_topics(self.kb, lambda _p: "sorry, no JSON"), [])

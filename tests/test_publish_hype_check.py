@@ -4,12 +4,14 @@ Run: pytest tests
 """
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from src import content_pipeline as cp
+from src import fact_check as fc
 from src import hype_check as hc
 from src import main as cli
 from src.knowledge_base import KnowledgeBase
@@ -36,6 +38,18 @@ BRAND = f"""# Brand Guidelines
 ## Our disclaimer
 
 > {DISCLAIMER}
+
+## Headlines
+
+### Vague words in headlines
+
+- success
+- journey
+
+### Generic headline labels
+
+- The Claim
+- Takeaway
 """
 
 CASE_APPROVED = """---
@@ -72,9 +86,11 @@ BRIEF = """status: approved
 
 # ------------------------------------------------------------------ sample posts
 
+TIP_INTRO = "Our tip, if you want to try this:"
 BODY_PARAGRAPHS = [
     "She had to learn SEO before the first sales came in. The work took many evenings after her day job.",
     "We like this story because it shows the slow part. Nothing about it happened quickly or without effort.",
+    TIP_INTRO,
     "1. Start with one template that solves a problem you already know well from work.",
     "2. Share it with a few colleagues first and ask what is missing or confusing.",
     "3. Write down how many hours each version takes, so the trade-off stays honest.",
@@ -90,20 +106,62 @@ def linkedin_post(hook: str = "Ana sold up to 400 templates a month on Etsy.", p
     return "\n\n".join(parts) + (f"\n{tags}" if tags else "") + "\n"
 
 
-def instagram_post(slides: list[tuple[str, str, str]] | None = None, caption: str | None = None) -> str:
+ICONS = ["calendar", "search", "hourglass", "layers", "pencil", "scale", "footprints"]
+
+
+def instagram_post(slides: list[tuple[str, str, str]] | None = None, caption: str | None = None,
+                   icons: list[str] | None = None) -> str:
     if slides is None:
-        slides = [("Up to 400 a month", "Ana sold up to 400 templates a month on Etsy.", "A desk with notes")]
+        slides = [("Her shop grew slowly", "Ana sold up to 400 templates a month on Etsy.", "A desk with notes")]
         slides += [(f"Lesson number {w}", "She had to learn SEO, and it took many evenings.", "Anonymous hands typing")
-                   for w in ("two", "three", "four", "five", "six")]
+                   for w in ("two", "three")]
+        slides += [("List the questions you get", "Our tip, step 1: Write down the work questions colleagues ask you.",
+                    "A notebook on a desk"),
+                   ("Test one small template", "Step 2: Share one simple template with a few colleagues first.",
+                    "Anonymous hands holding a printed page")]
+        slides += [("Lesson number six", "She had to learn SEO, and it took many evenings.", "Anonymous hands typing")]
         slides += [("One small next step", "Test one small template first. " + DISCLAIMER, "A simple product mock-up")]
-    blocks = [f"Slide {i}: {title}\n{text}\nVisual: {visual}" for i, (title, text, visual) in enumerate(slides, 1)]
+    icons = ICONS if icons is None else icons
+    blocks = [f"Slide {i}: {title}\n{text}\n" + (f"Icon: {icons[i - 1]}\n" if i <= len(icons) and icons[i - 1] else "")
+              + f"Visual: {visual}" for i, (title, text, visual) in enumerate(slides, 1)]
     caption = caption if caption is not None else (
         "Ana's shop grew slowly. Which template from your job could you test first? #HR #Templates")
     return "\n\n".join(blocks) + f"\n\nCaption: {caption}\n"
 
 
+PLAYBOOK = """status: approved
+
+# Playbook
+
+## Find it
+
+### Tip: Collect the questions people already ask you
+- Keep a note of every work question colleagues ask you.
+- Mark the questions that keep coming back.
+
+## Package it
+
+### Tip: Start with the smallest useful format
+- Choose a format you can finish in a few evenings.
+- Solve one problem completely.
+
+## Price it
+
+### Tip: Test the price with real buyers
+- Ask for a real purchase, not an opinion.
+- Change one thing at a time.
+
+## Reality check
+
+### Tip: Protect the time before you start
+- Choose the hours you can protect next to your job.
+- Plan the first version to fit those hours.
+"""
+
+
 def make_kb(root: Path) -> KnowledgeBase:
     (root / "primary").mkdir(parents=True)
+    (root / "primary" / "playbook.md").write_text(PLAYBOOK, encoding="utf-8")
     (root / "secondary" / "case_studies").mkdir(parents=True)
     (root / "primary" / "brand_guidelines.md").write_text(BRAND, encoding="utf-8")
     (root / "secondary" / "case_studies" / "ana.md").write_text(CASE_APPROVED, encoding="utf-8")
@@ -177,6 +235,18 @@ class BannedAndDisclaimerTests(HypeTest):
                          "linkedin", "Banned phrases", False)
         self.assertCheck(linkedin_post(hook="Ana did not earn six figures from 400 templates."),
                          "linkedin", "Banned phrases", False)
+
+    def test_banned_phrase_with_dropped_final_e(self) -> None:
+        self.assertEqual(cp.find_banned("Navigating Time Constraints", self.rules.banned), ["Navigating"])
+        self.assertEqual(cp.find_banned("She was hustling at night", self.rules.banned), ["hustling"])
+        self.assertEqual(cp.find_banned("A navigation menu", self.rules.banned), ["navigation"])
+        self.assertEqual(cp.find_banned("Templates take time", self.rules.banned), [])
+
+    def test_navigating_topic_title_is_rewritten(self) -> None:
+        llm = topic_llm(topics_title="Navigating Time Constraints", rewrite="Time Was the Hard Part")
+        [topic] = cp.suggest_topics(self.kb, llm)
+        self.assertEqual(topic["title"], "Time Was the Hard Part")
+        self.assertEqual(topic["original_title"], "Navigating Time Constraints")
 
     def test_banned_phrase_inside_hashtag(self) -> None:
         result = self.assertCheck(linkedin_post(tags="#HR #ZebraMoney"), "linkedin", "Banned phrases", False)
@@ -377,7 +447,14 @@ class PublishTests(HypeTest):
         text = cp.publish_post(self.brief, self.kb, "linkedin", llm)
         prompt = llm.calls[0]
         for expected in ("Up to 400 templates a month.", "Format: Trade-Off Card", DISCLAIMER,
-                         '"zebra money"', '"game-changer"', "120 to 200 words", "first sale after 14 months"):
+                         '"zebra money"', '"game-changer"', "aim for about 160 words, minimum 120, maximum 200",
+                         "<STORY: exactly 2 sentences", "<LESSON: exactly 2 sentences", "<TIP INTRO:",
+                         "<REALITY CHECK: exactly 2 sentences", "## Content model: STORY + PRACTICAL TIP",
+                         "Hook (a real fact from the case) -> Lesson -> Tip (2-3 concrete steps)",
+                         "-> Reality check -> Question + the exact disclaimer", "never say the person followed our tip",
+                         "=== FILE: primary/playbook.md ===",
+                         "Never merge two facts into one sentence about cause or time",
+                         'Right: "Alex found his first client after about 5 weeks."', "first sale after 14 months"):
             self.assertIn(expected, prompt)
         self.assertNotIn("9999 courses", prompt)
         self.assertFalse(text.startswith("```"))
@@ -612,6 +689,379 @@ class DisclaimerSourceTests(HypeTest):
             with self.assertRaises(SystemExit) as ctx:
                 cli.main(["--topic", "x"])
         self.assertIn("No disclaimer found", str(ctx.exception))
+
+
+class HeadlineTests(HypeTest):
+    def titles(self, *titles: str) -> str:
+        slides = [(t, s[1], s[2]) for t, s in zip(titles, self._slides())]
+        return instagram_post(slides)
+
+    def _slides(self):
+        parsed, _ = hc.split_instagram(instagram_post())
+        return [(s["title"], s["body"], s["visual"]) for s in parsed]
+
+    def test_lists_read_from_brand_guidelines(self) -> None:
+        self.assertEqual(self.rules.vague_title_words, ["success", "journey"])
+        self.assertEqual(self.rules.generic_title_labels, ["The Claim", "Takeaway"])
+
+    def test_good_headlines_pass(self) -> None:
+        post = self.titles("Up to 400 a month", "The part nobody posts about", "Test it before you build it",
+                           "She had to learn SEO", "Competition on Etsy is fierce", "Still at her day job",
+                           "One small next step")
+        for check in ("Slide titles: no vague words", "Slide titles: not generic labels"):
+            self.assertCheck(post, "instagram", check, True)
+
+    def test_vague_word_in_title_fails(self) -> None:
+        result = self.assertCheck(self.titles("Ana's Template Success", *[t for t, _, _ in self._slides()][1:]),
+                                  "instagram", "Slide titles: no vague words", False)
+        self.assertIn("Slide 1: Ana's Template Success (Success)", result.details)
+        post = self.titles(*[t for t, _, _ in self._slides()][:3], "A long journeys end",
+                           *[t for t, _, _ in self._slides()][4:])
+        self.assertCheck(post, "instagram", "Slide titles: no vague words", False)
+
+    def test_vague_word_only_checked_in_titles(self) -> None:
+        slides = self._slides()
+        slides[1] = (slides[1][0], "Her journey took more than a year.", slides[1][2])
+        self.assertCheck(instagram_post(slides), "instagram", "Slide titles: no vague words", True)
+
+    def test_generic_label_fails(self) -> None:
+        titles = [t for t, _, _ in self._slides()]
+        titles[1], titles[5] = "The Claim", "**Takeaway:**"
+        result = self.assertCheck(self.titles(*titles), "instagram", "Slide titles: not generic labels", False)
+        self.assertIn("Slide 2: The Claim", result.details)
+        self.assertIn("Slide 6", result.details)
+        titles[1], titles[5] = "The claim nobody checks", "What Ana would do again"
+        self.assertCheck(self.titles(*titles), "instagram", "Slide titles: not generic labels", True)
+
+    def test_publish_prompt_has_headline_rules_from_guidelines(self) -> None:
+        brief = cp.save_output(BRIEF, self.tmp / "run" / "brief.md")
+        llm = scripted_llm(instagram_post())
+        cp.publish_post(brief, self.kb, "instagram", llm)
+        prompt = llm.calls[0]
+        for expected in ('"success", "journey"', '"The Claim", "Takeaway"', '"She kept her day job."',
+                         "Headlines contain NO numbers at all", "The number belongs in the slide text, once", "Proof:",
+                         "Slide 6 REALITY CHECK", "Slide 4 TIP, first step", 'starts with "Our tip, step 1:"',
+                         "Slide 2 STORY", "Slide 3 LESSON", "Slide 7 QUESTION", 'never "you can earn"'):
+            self.assertIn(expected, prompt)
+        linkedin = scripted_llm(linkedin_post())
+        cp.publish_post(brief, self.kb, "linkedin", linkedin)
+        self.assertNotIn("Headlines (the text after", linkedin.calls[0])
+
+
+class IconCheckTests(HypeTest):
+    CHECK = "Every slide has an allowed Icon:"
+
+    def test_allowlist_read_from_brand_json(self) -> None:
+        from src.brand_config import icon_allowlist
+        self.assertEqual(self.rules.allowed_icons, list(icon_allowlist()))
+        self.assertIn("calendar", self.rules.allowed_icons)
+
+    def test_allowed_icons_pass(self) -> None:
+        self.assertCheck(instagram_post(), "instagram", self.CHECK, True)
+
+    def test_unknown_icon_fails(self) -> None:
+        icons = list(ICONS)
+        icons[2] = "rocket"
+        result = self.assertCheck(instagram_post(icons=icons), "instagram", self.CHECK, False)
+        self.assertIn('Slide 3: "rocket" is not in the allowlist', result.details)
+
+    def test_missing_icon_fails(self) -> None:
+        icons = list(ICONS)
+        icons[6] = ""
+        result = self.assertCheck(instagram_post(icons=icons), "instagram", self.CHECK, False)
+        self.assertIn("Slide 7: no Icon: line", result.details)
+
+    def test_icon_line_is_not_slide_text(self) -> None:
+        slides, _ = hc.split_instagram(instagram_post())
+        self.assertEqual(slides[0]["icon"], "calendar")
+        self.assertNotIn("Icon", slides[0]["body"])
+        self.assertNotIn("calendar", slides[0]["body"])
+
+    def test_icon_name_tolerates_markdown_and_case(self) -> None:
+        post = instagram_post().replace("Icon: search", "**Icon:** `Search`")
+        slides, _ = hc.split_instagram(post)
+        self.assertEqual(slides[1]["icon"], "search")
+        self.assertCheck(post, "instagram", self.CHECK, True)
+
+    def test_publish_prompt_lists_allowed_icons(self) -> None:
+        brief = cp.save_output(BRIEF, self.tmp / "run" / "brief.md")
+        llm = scripted_llm(instagram_post())
+        cp.publish_post(brief, self.kb, "instagram", llm)
+        prompt = llm.calls[0]
+        self.assertIn("Icon: <one icon name from the icon list below>", prompt)
+        self.assertIn("  - calendar: dates, weeks, months, a deadline", prompt)
+        self.assertIn("best matches the slide's headline", prompt)
+        self.assertIn('its own "Icon:" and "Visual:" lines', prompt)  # slide 7 too
+        self.assertIn('never "Reality check"', prompt)  # the slide's role is not its headline
+        self.assertIn('never "Takeaway" or "Key takeaway"', prompt)
+        self.assertNotIn("rocket", prompt)
+
+
+class LabelPrefixTitleTests(HypeTest):
+    CHECK = "Slide titles: not generic labels"
+
+    def with_title(self, number: int, title: str) -> str:
+        parsed, _ = hc.split_instagram(instagram_post())
+        slides = [(s["title"], s["body"], s["visual"]) for s in parsed]
+        slides[number - 1] = (title, *slides[number - 1][1:])
+        return instagram_post(slides)
+
+    def test_label_followed_by_colon_is_flagged(self) -> None:
+        for title in ("Takeaway: x", "Takeaway: Start small and plan", "Challenge: time", "Key lesson: test first",
+                      "**Reality check:** it took a year"):
+            result = self.assertCheck(self.with_title(7, title), "instagram", self.CHECK, False)
+            self.assertIn("(label + colon)", result.details)
+
+    def test_titles_without_label_prefix_pass(self) -> None:
+        for title in ("Test it before you build it", "5 weeks to the first client", "$1,600: the first month",
+                      "Week 5: first client", "The part nobody posts about"):
+            self.assertCheck(self.with_title(3, title), "instagram", self.CHECK, True)
+
+    def test_new_generic_titles_from_guidelines(self) -> None:
+        (self.tmp / "kb" / "primary" / "brand_guidelines.md").write_text(
+            BRAND + "- Challenges faced\n", encoding="utf-8")
+        rules = hc.load_rules(self.kb)
+        results = hc.check_post(self.with_title(5, "Challenges faced"), "instagram", rules)
+        self.assertFalse(next(r for r in results if r.check == self.CHECK).passed)
+
+    def test_project_guidelines_list_the_new_generic_titles(self) -> None:
+        from src.knowledge_base import KnowledgeBase
+        labels = cp.generic_headline_labels(cp.load_approved_items(KnowledgeBase()))
+        for label in ("Challenges faced", "Lessons learned", "Reality check", "Final thoughts"):
+            self.assertIn(label, labels)
+
+
+MERGED = "Alex earned $2,000 a month from his side project in just five weeks."
+ALEX_CASE = """---
+status: approved
+name: Alex Benjamin
+---
+
+- **Money earned:** $2,000 revenue per month
+- **Time to first sale:** about five weeks until first client, $1,600 in total that month
+"""
+ALEX_BRIEF = BRIEF.replace("secondary/case_studies/ana.md", "secondary/case_studies/alex.md")
+
+
+class FactCheckTests(HypeTest):
+    def test_list_markers_are_not_sentences(self) -> None:
+        post = "Hook.\n\n1. Alex spent five weeks before his first client.\n\n2. He earned $2,000 a month.\n"
+        self.assertEqual(fc.sentences_with_numbers(post),
+                         ["Alex spent five weeks before his first client.", "He earned $2,000 a month."])
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.tmp / "kb" / "secondary" / "case_studies" / "alex.md").write_text(ALEX_CASE, encoding="utf-8")
+
+    def post(self) -> str:
+        slides = [(t, b, v) for t, b, v in
+                  [(s["title"], s["body"], s["visual"]) for s in hc.split_instagram(instagram_post())[0]]]
+        slides[0] = ("$2,000 monthly revenue", MERGED, slides[0][2])
+        return "status: ready\n\n" + instagram_post(slides)
+
+    def test_sentences_with_numbers(self) -> None:
+        found = fc.sentences_with_numbers(self.post(), DISCLAIMER)
+        self.assertIn(MERGED, found)
+        self.assertIn("$2,000 monthly revenue", found)  # titles count too
+        self.assertFalse(any("calendar" in s or "Visual" in s for s in found))
+        self.assertFalse(any(DISCLAIMER[:30] in s for s in found))
+
+    def test_merged_fact_is_flagged(self) -> None:
+        def llm(prompt: str) -> str:  # a fact checker that rejects the merged sentence
+            numbered = re.findall(r"^(\d+)\. (.+)$", prompt.split("## Sentences")[1], re.MULTILINE)
+            return json.dumps([{"n": int(n), "supported": text != MERGED,
+                                "reason": "joins '$2,000 revenue per month' with 'about five weeks until first "
+                                          "client'" if text == MERGED else "matches the source"}
+                               for n, text in numbered])
+
+        prompts: list[str] = []
+        result = fc.run_fact_check("instagram_v1.md", self.post(), ALEX_BRIEF, self.kb,
+                                   lambda p: prompts.append(p) or llm(p), DISCLAIMER)
+        self.assertEqual(len(prompts), 1)  # one extra LLM call
+        self.assertIn("about five weeks until first client, $1,600 in total that month", prompts[0])
+        self.assertNotIn("Up to 400 templates", prompts[0])  # only the brief's source case
+        self.assertEqual([f["sentence"] for f in result.flagged], [MERGED])
+        self.assertIn("flagged 1 of", result.summary)
+        section = fc.render_section([result])
+        self.assertIn("## Fact check (AI-assisted, needs human review)", section)
+        self.assertIn(MERGED, section)
+        self.assertIn("never approves", section)
+
+    def test_unreadable_or_skipped_answers_are_not_treated_as_supported(self) -> None:
+        result = fc.run_fact_check("p.md", self.post(), ALEX_BRIEF, self.kb, lambda p: "sorry", DISCLAIMER)
+        self.assertFalse(result.checked)
+        self.assertIn("could not be read", result.summary)
+        result = fc.run_fact_check("p.md", self.post(), ALEX_BRIEF, self.kb,
+                                   lambda p: '[{"n": 1, "supported": true, "reason": "ok"}]', DISCLAIMER)
+        self.assertTrue(result.flagged)  # sentences the checker skipped are flagged
+        self.assertTrue(all(f["reason"] == "not checked by the fact checker" for f in result.flagged))
+
+
+class FlowFixTests(HypeTest):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.tmp / "kb" / "secondary" / "case_studies" / "alex.md").write_text(ALEX_CASE, encoding="utf-8")
+        self.run_dir = self.tmp / "out" / "run"
+        self.brief = cp.save_output(ALEX_BRIEF, self.run_dir / "brief.md")
+
+    def test_fact_check_flags_but_never_changes_status(self) -> None:
+        publish = scripted_llm(linkedin_post())
+        checker = scripted_llm('[{"n": 1, "supported": false, "reason": "not in the source"}]')
+        printed: list[str] = []
+        with mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            ready = cli.publish_and_check(self.brief, self.kb, "linkedin", publish, images=False,
+                                          fact_check_posts=True, check_generate=checker)
+        self.assertEqual(len(publish.calls), 1)
+        self.assertEqual(len(checker.calls), 1)  # the fact check uses its own generator
+        post = self.run_dir / "linkedin_v1.md"
+        self.assertEqual(ready, [post])
+        self.assertTrue(post.read_text(encoding="utf-8").startswith("status: ready"))  # flags only
+        report = (self.run_dir / "hype_report.md").read_text(encoding="utf-8")
+        self.assertIn("## Fact check (AI-assisted, needs human review)", report)
+        self.assertTrue(any("fact check flagged" in line for line in printed))
+        self.assertTrue(any(line.startswith("linkedin: READY") and "fact check flagged" in line for line in printed))
+
+    def test_no_fact_check_means_no_extra_call(self) -> None:
+        publish = scripted_llm(linkedin_post())
+        with mock.patch("builtins.print"):
+            cli.publish_and_check(self.brief, self.kb, "linkedin", publish, images=False)
+        self.assertEqual(len(publish.calls), 1)
+        self.assertNotIn("Fact check", (self.run_dir / "hype_report.md").read_text(encoding="utf-8"))
+
+    def test_length_still_failing_after_retry_is_said_clearly(self) -> None:
+        short = linkedin_post(paragraphs=BODY_PARAGRAPHS[:3])
+        llm = scripted_llm(short)
+        printed: list[str] = []
+        with mock.patch("builtins.input", side_effect=["q"]), mock.patch.dict("os.environ", {"PUBLISH_MODEL": ""}), \
+             mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            cli.publish_and_check(self.brief, self.kb, "linkedin", llm, images=False)
+        self.assertEqual(len(llm.calls), 2)
+        message = next(line for line in printed if line.startswith("LENGTH STILL FAILS after the automatic retry"))
+        self.assertIn("add at least", message)
+        self.assertIn("PUBLISH_MODEL", message)
+        summary = printed[printed.index("\n--- SUMMARY ---") + 1]
+        self.assertTrue(summary.startswith("linkedin: NOT READY (linkedin_v1b.md): LENGTH STILL FAILS"))
+        self.assertIn("LENGTH STILL FAILS", (self.run_dir / "hype_report.md").read_text(encoding="utf-8"))
+
+    def test_length_message_when_publish_model_is_set(self) -> None:
+        llm = scripted_llm(linkedin_post(paragraphs=BODY_PARAGRAPHS[:3]))
+        printed: list[str] = []
+        with mock.patch("builtins.input", side_effect=["q"]), mock.patch.dict("os.environ", {"PUBLISH_MODEL": "gpt-4o"}), \
+             mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            cli.publish_and_check(self.brief, self.kb, "linkedin", llm, images=False)
+        message = next(line for line in printed if line.startswith("LENGTH STILL FAILS"))
+        self.assertIn("This was with PUBLISH_MODEL=gpt-4o.", message)
+        self.assertNotIn("set PUBLISH_MODEL", message)
+
+    def test_length_fix_instruction(self) -> None:
+        short = linkedin_post(hook="Alex earned $2,000 revenue per month.", paragraphs=BODY_PARAGRAPHS[:3])
+        fix = cli.length_fix_instruction(short, ALEX_BRIEF, self.kb, self.rules)
+        self.assertIn("it needs at least 120", fix)
+        self.assertIn("Add ONE new paragraph of exactly 2 sentences", fix)
+        self.assertIn("Do NOT shorten", fix)
+        self.assertIn("Time to first sale: about five weeks until first client, $1,600 in total that month", fix)
+        self.assertNotIn("Money earned: $2,000", fix)  # already in the post: not offered again
+        self.assertEqual(cli.length_fix_instruction(linkedin_post(), ALEX_BRIEF, self.kb, self.rules), "")
+        long = linkedin_post(paragraphs=BODY_PARAGRAPHS * 2)
+        self.assertIn("Remove the second sentence of one numbered point",
+                      cli.length_fix_instruction(long, ALEX_BRIEF, self.kb, self.rules))
+
+    def test_retry_prompt_gets_the_concrete_length_fix(self) -> None:
+        llm = scripted_llm(linkedin_post(paragraphs=BODY_PARAGRAPHS[:3]))
+        with mock.patch("builtins.input", side_effect=["q"]), mock.patch("builtins.print"):
+            cli.publish_and_check(self.brief, self.kb, "linkedin", llm, images=False)
+        retry = llm.calls[1]
+        self.assertIn("Add ONE new paragraph of exactly 2 sentences", retry)
+        self.assertIn("about five weeks until first client", retry)
+
+    def test_instagram_retry_gets_no_length_fix(self) -> None:
+        icons = list(ICONS)
+        icons[0] = "rocket"
+        llm = scripted_llm(instagram_post(icons=icons), instagram_post())
+        with mock.patch("builtins.print"):
+            cli.publish_and_check(self.brief, self.kb, "instagram", llm, images=False)
+        self.assertNotIn("LENGTH:", llm.calls[1])
+
+    def test_publish_model_setting(self) -> None:
+        with mock.patch.dict("os.environ", {"PUBLISH_MODEL": "gpt-4o"}):
+            self.assertEqual(cli.publish_model("gpt-4o-mini"), "gpt-4o")
+        with mock.patch.dict("os.environ", {"PUBLISH_MODEL": ""}):
+            self.assertEqual(cli.publish_model("gpt-4o-mini"), "gpt-4o-mini")
+        example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("PUBLISH_MODEL=gpt-4o-mini", example)
+
+    def test_fact_check_flag_default_on(self) -> None:
+        self.assertTrue(cli.build_parser().parse_args([]).fact_check)
+        self.assertFalse(cli.build_parser().parse_args(["--no-fact-check"]).fact_check)
+
+
+class WordsFirstHeadlineTests(HeadlineTests):
+    """Slide design v3: headlines are words; a number appears at most once per slide."""
+
+    CHECK = "Slide titles: words first"
+
+    def with_title(self, title: str, slide: int = 1) -> str:
+        titles = [s[0] for s in self._slides()]
+        titles[slide - 1] = title
+        return self.titles(*titles)
+
+    def test_number_only_or_number_first_titles_fail(self) -> None:
+        for title in ("6,000+", "$2,000", "116%", "400 templates a month", "$2,000 revenue per month",
+                      "50+ countries", "**6,000 Products Sold Worldwide**"):
+            result = self.assertCheck(self.with_title(title), "instagram", self.CHECK, False)
+            self.assertIn("Headlines are words", result.details)
+
+    def test_word_titles_pass(self) -> None:
+        for title in ("The first year was the slow part.", "She kept her day job.", "Nobody mentions the SEO part.",
+                      "Sales after 14 months"):  # a number later in the headline is not this check's concern
+            self.assertCheck(self.with_title(title, 2), "instagram", self.CHECK, True)
+
+    def test_number_in_headline_and_text_is_repeated(self) -> None:
+        post = self.with_title("Up to 400 a month")  # slide 1 text: "Ana sold up to 400 templates a month"
+        result = self.assertCheck(post, "instagram", "Each number at most once per slide", False)
+        self.assertIn('"Slide 1: 400 is in the headline and the text: rewrite the headline in words, with no number"',
+                      result.details)
+        self.assertCheck(instagram_post(), "instagram", "Each number at most once per slide", True)
+
+    def test_prompt_says_no_numbers_anywhere_in_headlines(self) -> None:
+        brief = cp.save_output(BRIEF, self.tmp / "run" / "brief.md")
+        llm = scripted_llm(instagram_post())
+        cp.publish_post(brief, self.kb, "instagram", llm)
+        self.assertIn("Headlines contain NO numbers at all", llm.calls[0])
+        self.assertIn('Wrong: "He earned $2,000 a month"', llm.calls[0])  # real run M
+        self.assertIn("its TEXT (not its headline) uses a real number", llm.calls[0])
+
+    def test_number_twice_in_the_text_is_repeated(self) -> None:
+        post = instagram_post().replace("Ana sold up to 400 templates a month on Etsy.",
+                                        "Ana sold up to 400 templates a month; 400 is her best month.")
+        self.assertCheck(post, "instagram", "Each number at most once per slide", False)
+
+    def test_proof_line_rules(self) -> None:
+        def with_proof(proof: str, slide_visual: str = "Visual: Anonymous hands typing") -> str:
+            return instagram_post().replace(slide_visual, f"{slide_visual}\nProof: {proof}", 1)
+        check = "Proof lines: case-file numbers only"
+        self.assertCheck(instagram_post(), "instagram", check, True)  # optional
+        self.assertCheck(with_proof("$2,500 a month · 116% ROI"), "instagram", check, True)
+        self.assertIn("not in the case file", self.result(with_proof("9,999 templates"), "instagram", check).details)
+        self.assertIn("more than 8 words", self.result(
+            with_proof("116% ROI and many other things that are very nice"), "instagram", check).details)
+        self.assertIn("holds numbers", self.result(with_proof("a nice shop"), "instagram", check).details)
+        repeated = with_proof("400 templates", "Visual: A desk with notes")  # slide 1 text already has 400
+        self.assertCheck(repeated, "instagram", "Each number at most once per slide", False)
+
+    def test_proof_numbers_must_come_from_the_source_case(self) -> None:
+        rules = hc.load_rules(self.kb, BRIEF.replace("first sale after 14 months", "x"))
+        self.assertIn("400", rules.case_numbers)
+        self.assertNotIn("14", rules.case_numbers)  # in the brief note, not in the case file
+        post = instagram_post().replace("Visual: Anonymous hands typing", "Visual: Anonymous hands typing\nProof: 14 months", 1)
+        failed = [r for r in hc.check_post(post, "instagram", self.rules) if r.check.startswith("Proof")][0]
+        self.assertFalse(failed.passed)
+
+    def test_proof_and_icon_lines_are_not_slide_text(self) -> None:
+        post = instagram_post().replace("Visual: A desk with notes", "Visual: A desk with notes\nProof: 116% ROI", 1)
+        slide = hc.split_instagram(post)[0][0]
+        self.assertEqual(slide["proof"], "116% ROI")
+        self.assertNotIn("116", slide["body"])
 
 
 class CliArgsTests(unittest.TestCase):

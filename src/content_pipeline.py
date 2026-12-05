@@ -1,8 +1,13 @@
 """Content pipeline (FR-006): document -> monitor -> brief -> publish -> iterate.
 
-Implemented here: MONITOR (suggest_topics), BRIEF (create_brief + approval) and
-PUBLISH (publish_post). The hype check lives in src/hype_check.py.
-Images and iterate are not built yet.
+Implemented here: MONITOR (suggest_topics), BRIEF (create_brief + approval),
+PUBLISH (publish_post) and ITERATE (revise_post). The hype check lives in src/hype_check.py,
+images in src/image_renderer.py.
+
+Content model: STORY + PRACTICAL TIP. Every post tells one real story from an approved case
+(someone else's story, their facts only) and gives one practical tip from our playbook
+(knowledge_base/primary/playbook.md, our advice): Hook -> Lesson -> Tip -> Reality check ->
+Question + disclaimer.
 """
 
 import json
@@ -13,6 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
+from .brand_config import icon_allowlist
 from .case_collector import slugify
 from .knowledge_base import KnowledgeBase, is_approved
 from .llm_integration import generate_text, save_output
@@ -35,8 +41,10 @@ DRAFT_STATUS = "status: draft"
 APPROVED_STATUS = "status: approved"
 _STATUS_LINE = re.compile(r"^status:\s*\w+\s*$", re.MULTILINE)
 _NUMBER = re.compile(r"\d[\d,.]*\d|\d")
-# Writing rules, not facts: never used as the source of a topic's key fact.
-RULES_FILES = ("brand_guidelines",)
+# Writing rules and advice, not facts: never the source of a key fact or a number.
+RULES_FILES = ("brand_guidelines", "playbook")
+PLAYBOOK_FILE = "playbook.md"
+PILLARS = ("Find it", "Package it", "Price it", "Reality check")
 
 
 def build_prompt(topic: str, template_name: str = "trade_off_card") -> str:
@@ -69,10 +77,16 @@ def find_item(items: list[dict], source: str) -> dict | None:
     return None
 
 
+_DASHES = re.compile(r"[\u2010-\u2015\u2212]")  # ‐ ‑ ‒ – — ― − all count as "-"
+_QUOTES = re.compile(r"[*\"“”‘’`]|(?<!\w)'|'(?!\w)")  # bold and quotes; keeps "Alex's"
+
+
 def _normalise(text: str) -> str:
-    """Lower-case, drop markdown bold/quotes, collapse spaces, trim end punctuation."""
-    text = re.sub(r"[*\"“”]", "", text).lower()
-    return re.sub(r"\s+", " ", text).strip().rstrip(".;:,").strip()
+    """Lower-case; same hyphen for every dash; drop markdown bold, quotes and a leading
+    "- "; non-breaking spaces count as spaces; trim end punctuation."""
+    text = _QUOTES.sub("", _DASHES.sub("-", text)).replace("\u00a0", " ").lower()
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"^[-•]\s+", "", text).rstrip(".;:,").strip()
 
 
 def numbers_in_source(text: str, source_text: str) -> bool:
@@ -86,6 +100,55 @@ def is_grounded(fact: str, source_text: str) -> bool:
     if not fact_norm or fact_norm == NOT_STATED:
         return False
     return fact_norm in _normalise(source_text)
+
+
+_STOPWORDS = {"about", "after", "before", "their", "there", "these", "those", "which", "while",
+              "with", "from", "that", "this", "they", "them", "were", "have", "into", "than",
+              "then", "until", "only", "also", "very", "much", "more", "most", "some", "over"}
+CLOSE_MATCH = 0.6  # share of the fact's content words that must be in the source line
+
+
+def _content_words(text: str) -> set[str]:
+    words = re.findall(r"[a-z]+", _normalise(text))
+    return {w for w in words if len(w) >= 4 and w not in _STOPWORDS}
+
+
+def source_lines(source_text: str) -> list[str]:
+    """Bullet lines of a case file as plain text ("Label: value"), without front matter,
+    comments, headings or "not stated" values."""
+    text = re.sub(r"\A---\n.*?\n---\n", "", source_text, flags=re.DOTALL)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith(("- ", "* ")):
+            continue
+        plain = re.sub(r"\s+", " ", line[2:].replace("**", "")).strip()
+        value = plain.split(":", 1)[1].strip() if ":" in plain else plain
+        if value and value.lower().rstrip(".") != NOT_STATED:
+            lines.append(plain)
+    return lines
+
+
+def closest_source_line(fact: str, source_text: str) -> str | None:
+    """The source line a slightly reworded key fact comes from, copied from the file.
+
+    Used when the LLM did not copy the fact word for word. The line must hold every
+    number of the fact and at least CLOSE_MATCH of its content words; the best one wins.
+    """
+    wanted = _content_words(fact)
+    numbers = [n.replace(",", "") for n in _NUMBER.findall(fact)]
+    if not wanted or _normalise(fact) == NOT_STATED:
+        return None
+    best, best_score = None, 0.0
+    for line in source_lines(source_text):
+        line_numbers = [n.replace(",", "") for n in _NUMBER.findall(line)]
+        if any(n not in line_numbers for n in numbers):
+            continue
+        score = len(wanted & _content_words(line)) / len(wanted)
+        if score >= CLOSE_MATCH and score > best_score:
+            best, best_score = line, score
+    return best
 
 
 def is_fact_source(item: dict) -> bool:
@@ -120,7 +183,96 @@ Rules for "angle":
 - One sentence that names the person and builds on the key fact.
 - Use only facts written in the files. Do not add statistics, percentages or
   claims about "most people" that are not in the files.
-- No generic advice ("it can be hard", "success takes time")."""
+- No generic advice ("it can be hard", "success takes time").
+{_playbook_rules(items)}"""
+
+
+# ---------------------------------------------------------------------- PLAYBOOK
+
+
+class MissingPlaybookError(ValueError):
+    """No approved playbook: a post's tip would have no source."""
+
+
+_PILLAR_HEADING = re.compile(r"^##\s+(.+?)\s*$")
+_TIP_HEADING = re.compile(r"^###\s+(?:tip\s*:\s*)?(.+?)\s*$", re.IGNORECASE)
+_BULLET = re.compile(r"^\s*[-*]\s+(.+?)\s*$")
+
+
+def playbook_item(items: list[dict]) -> dict | None:
+    """The approved playbook among the loaded items (the loader skips it while it is a draft)."""
+    return next((i for i in items if Path(i["path"]).name == PLAYBOOK_FILE), None)
+
+
+def playbook_tips(items: list[dict]) -> dict[str, list[dict]]:
+    """{pillar: [{"title", "steps"}]} from the approved playbook; {} if there is none.
+    Only the 4 pillars count; a tip needs at least one "- " step."""
+    item = playbook_item(items)
+    if not item:
+        return {}
+    text = re.sub(r"<!--.*?-->", "", item["text"], flags=re.DOTALL)
+    tips: dict[str, list[dict]] = {}
+    pillar, tip = None, None
+    for line in text.splitlines():
+        if (heading := _PILLAR_HEADING.match(line)) and not line.startswith("###"):
+            pillar = canonical_pillar(heading.group(1))
+            tip = None
+            if pillar:
+                tips.setdefault(pillar, [])
+        elif pillar and (heading := _TIP_HEADING.match(line)):
+            tip = {"title": heading.group(1).strip(), "steps": []}
+            tips[pillar].append(tip)
+        elif tip is not None and (bullet := _BULLET.match(line)):
+            tip["steps"].append(bullet.group(1))
+    return {p: [t for t in ts if t["steps"]] for p, ts in tips.items() if any(t["steps"] for t in ts)}
+
+
+def canonical_pillar(name: str) -> str | None:
+    """'find it', 'Find It' -> 'Find it'; None if it is not one of the 4 pillars."""
+    wanted = _normalise(name)
+    return next((p for p in PILLARS if _normalise(p) == wanted), None)
+
+
+def find_tip(tips: dict[str, list[dict]], pillar: str, title: str) -> dict | None:
+    """The playbook tip with this title (case/quotes/'Tip:' ignored), or the closest one in the
+    pillar if at least half of the title's content words match; None otherwise."""
+    candidates = tips.get(pillar or "", [])
+    wanted = _normalise(re.sub(r"^\s*tip\s*:\s*", "", title or "", flags=re.IGNORECASE))
+    for tip in candidates:
+        if _normalise(tip["title"]) == wanted:
+            return tip
+    words = _content_words(wanted)
+    best, best_score = None, 0.0
+    for tip in candidates:
+        score = len(words & _content_words(tip["title"])) / len(words) if words else 0.0
+        if score >= 0.5 and score > best_score:
+            best, best_score = tip, score
+    return best
+
+
+def require_playbook(items: list[dict]) -> dict[str, list[dict]]:
+    """The playbook tips, or MissingPlaybookError (raised before any LLM call)."""
+    tips = playbook_tips(items)
+    if not tips:
+        raise MissingPlaybookError(
+            "No approved playbook. Every post needs a practical tip from knowledge_base/primary/playbook.md: "
+            "review it, then change its first line to 'status: approved'.")
+    return tips
+
+
+def _playbook_rules(items: list[dict]) -> str:
+    tips = playbook_tips(items)
+    if not tips:
+        return ""
+    listed = "\n".join(f'  - {pillar}: ' + "; ".join(f'"{t["title"]}"' for t in ts) for pillar, ts in tips.items())
+    return f"""
+Rules for "pillar" and "tip" (our advice from the playbook, paired with the case):
+- "pillar" is the content pillar that best matches what this case teaches:
+  Find it = finding the idea and who needs it; Package it = turning know-how into a product;
+  Price it = pricing, costs and selling; Reality check = time, effort, limits, what did not work.
+- "tip" is the exact title of ONE tip under that pillar in the playbook file. Choose the tip
+  that best helps a reader who heard this story. Tips per pillar:
+{listed}"""
 
 
 # ----------------------------------------------------------------------- MONITOR
@@ -138,7 +290,7 @@ def parse_json_list(text: str) -> list[dict]:
     return [entry for entry in data if isinstance(entry, dict)]
 
 
-def _topics_prompt(items: list[dict], count: int) -> str:
+def _topics_prompt(items: list[dict], count: int, rotation: str = "") -> str:
     """Prompt asking for topic ideas built only from the approved KB."""
     return f"""You plan content for The Know How, a personal brand.
 
@@ -153,11 +305,17 @@ Suggest {count} different post topics, each built on a DIFFERENT key fact.
 Shape of a good angle (fill it only with facts from the files):
 "<person> <key fact>, but <something from the same file that was hard or did not work>."
 
+Pair each case with the best-matching playbook pillar and tip (rules above).
+Use a DIFFERENT pillar for every topic (no two topics share a pillar), so the posts cover
+different parts of the playbook: choose the case facts that fit each pillar best.
+{rotation}
 Answer with ONLY a JSON list, no other text. Each item:
 {{"title": "short topic title",
   "angle": "...",
   "key_fact": "...",
   "file": "...",
+  "pillar": one of {list(PILLARS)},
+  "tip": "exact tip title from the playbook",
   "template": one of {list(TEMPLATES)}}}
 """
 
@@ -165,10 +323,19 @@ Answer with ONLY a JSON list, no other text. Each item:
 def clean_topic(raw: dict, items: list[dict]) -> dict:
     """Normalise one suggested topic and blank any fact we cannot find in the KB."""
     topic = {key: str(raw.get(key) or "").strip() for key in ("title", "angle", "key_fact", "template")}
+    pillar = canonical_pillar(str(raw.get("pillar") or ""))
+    tip = find_tip(playbook_tips(items), pillar or "", str(raw.get("tip") or "")) if pillar else None
+    topic["pillar"] = pillar if tip else NOT_STATED
+    topic["tip"] = tip["title"] if tip else NOT_STATED
     path = str(raw.get("file") or raw.get("source") or "").strip()
     item = find_item(items, path) if path else None
-    if not item or not is_fact_source(item) or not is_grounded(topic["key_fact"], item["text"]):
+    named = item if item and is_fact_source(item) else None
+    if not named or not is_grounded(topic["key_fact"], named["text"]):
         item = find_item_with_fact(items, topic["key_fact"])  # LLM named the wrong file
+        if not item and named:  # reworded: use the file's own line, never the LLM's wording
+            line = closest_source_line(topic["key_fact"], named["text"])
+            if line:
+                item, topic["key_fact"] = named, line
     topic["source"] = item["path"] if item else NOT_STATED
     if not item:
         topic["key_fact"] = NOT_STATED
@@ -215,14 +382,133 @@ def check_topic_banned(topic: dict, phrases: list[str], generate: Generator) -> 
     return topic
 
 
-def suggest_topics(kb: KnowledgeBase, generate: Generator = generate_text, count: int = 3) -> list[dict]:
-    """MONITOR: one LLM call -> `count` topic ideas from the approved KB only.
-    Titles with a banned phrase get one automatic rewrite (one extra LLM call each)."""
+# ---------------------------------------------------------------- pillar rotation
+
+
+def pillar_history(root: Path | None = None) -> dict[str, int]:
+    """How often each pillar was used: the `- **Pillar:**` line of every APPROVED brief.md in the
+    run folders under `root` (default: outputs/). Every pillar is listed, unused ones with 0."""
+    counts = {p: 0 for p in PILLARS}
+    for brief in sorted(Path(root or OUTPUT_ROOT).glob("*/brief.md")):
+        text = brief.read_text(encoding="utf-8")
+        if text.lstrip().startswith(APPROVED_STATUS) and (pillar := canonical_pillar(brief_field(text, "Pillar"))):
+            counts[pillar] += 1
+    return counts
+
+
+def preferred_pillars(history: dict[str, int] | None, count: int, forced: str | None = None) -> list[str]:
+    """The pillars this run's topics should use, least used first.
+    - forced (--pillar): only that pillar;
+    - no history, or all pillars used equally: all 4 (any different pillars, as before);
+    - otherwise the `count` least-used pillars, plus any pillar tied with the last of them."""
+    if forced:
+        return [forced]
+    counts = {p: (history or {}).get(p, 0) for p in PILLARS}
+    order = sorted(PILLARS, key=lambda p: counts[p])  # stable: ties keep the PILLARS order
+    if count >= len(order):
+        return order
+    limit = counts[order[count - 1]]
+    return [p for p in order if counts[p] <= limit]
+
+
+def _rotation_rules(history: dict[str, int] | None, wanted: list[str], forced: str | None) -> str:
+    if forced:
+        return (f'\nThis run is about ONE pillar: every topic uses the pillar "{forced}". Use a DIFFERENT tip\n'
+                "for each topic where the playbook has enough tips, and pick the cases that fit this pillar best.\n")
+    if len(wanted) == len(PILLARS) and len(set((history or {}).values())) <= 1:
+        return ""
+    used = ", ".join(f"{p}: {(history or {}).get(p, 0)}" for p in PILLARS)
+    return (f"\nPillar rotation: posts so far per pillar ({used}). Use ONLY these pillars this run, the least\n"
+            f"used first: {', '.join(wanted)}. Choose the case facts that fit each of them.\n")
+
+
+def _repair_pillars_prompt(fix: list[dict], free: list[str], items: list[dict], forced: str | None = None) -> str:
+    tips = playbook_tips(items)
+    listed = "\n".join(f'- {p}: ' + "; ".join(f'"{t["title"]}"' for t in tips.get(p, [])) for p in free)
+    topics = "\n".join(f'{n}. "{t["title"]}" (key fact: {t["key_fact"]}; file: {t["source"]}; angle: {t["angle"]})'
+                       for n, t in enumerate(fix, 1))
+    rule = (f'Give each one the pillar "{forced}" and the exact title of one tip under it (different tips if you can).'
+            if forced else
+            "Give each one a DIFFERENT pillar from the pillars below (no two topics the same), the one that fits\n"
+            "its story best, and the exact title of one tip under that pillar.")
+    return f"""These post topics need another content pillar (it repeats another topic's pillar, or it is not
+one of the pillars wanted for this run). {rule} Do not change the topics themselves.
+
+## Topics to re-pair
+{topics}
+
+## Pillars to choose from and their tips (playbook)
+{listed}
+
+Answer with ONLY a JSON list, one object per topic:
+[{{"n": 1, "pillar": "...", "tip": "exact tip title"}}]"""
+
+
+def vary_pillars(topics: list[dict], items: list[dict], generate: Generator,
+                 wanted: list[str] | None = None, forced: str | None = None) -> list[dict]:
+    """Give every topic a pillar from `wanted` (default: all 4), a different one per topic
+    (unless `forced`: then all topics use that pillar). A topic that repeats an earlier topic's
+    pillar, or whose pillar is not wanted, is re-paired ONCE (one LLM call for all of them) with
+    a free wanted pillar and its tip; the story is kept. If that fails, the topic keeps its pillar
+    with a 'pillar_note'. No call when nothing needs fixing or no pillar is free."""
+    wanted = wanted or list(PILLARS)
+    tips = playbook_tips(items)
+    used: list[str] = []  # pillars taken by earlier topics
+    fix: list[dict] = []  # topics that need another pillar
+    for topic in topics:
+        pillar = topic.get("pillar", NOT_STATED)
+        if pillar == NOT_STATED:
+            continue
+        if pillar not in wanted or (pillar in used and not forced):
+            fix.append(topic)
+        else:
+            used.append(pillar)
+    free = [p for p in wanted if p in tips and (forced or p not in used)]
+    if not fix or not free:
+        return topics
+    answer = parse_json_list(generate(_repair_pillars_prompt(fix, free, items, forced)))
+    by_number = {int(a["n"]): a for a in answer if str(a.get("n", "")).isdigit()}
+    for n, topic in enumerate(fix, 1):
+        choice = by_number.get(n, {})
+        pillar = canonical_pillar(str(choice.get("pillar") or ""))
+        tip = find_tip(tips, pillar, str(choice.get("tip") or "")) if pillar in free else None
+        if tip:
+            if not forced:
+                free.remove(pillar)
+            topic["original_pillar"] = topic["pillar"]
+            topic["pillar"], topic["tip"] = pillar, tip["title"]
+        else:
+            reason = "not the forced pillar" if forced else (
+                "same pillar as another topic" if topic["pillar"] in wanted else "not a preferred pillar this run")
+            topic["pillar_note"] = f'{reason} ("{topic["pillar"]}"); re-pairing failed'
+    return topics
+
+
+def _by_history(topics: list[dict], history: dict[str, int] | None) -> list[dict]:
+    """Least-used pillar first (stable, so without history the order is unchanged)."""
+    if not history:
+        return topics
+    return sorted(topics, key=lambda t: history.get(t.get("pillar", ""), float("inf")))
+
+
+def suggest_topics(kb: KnowledgeBase, generate: Generator = generate_text, count: int = 3,
+                   history: dict[str, int] | None = None, pillar: str | None = None) -> list[dict]:
+    """MONITOR: one LLM call -> `count` topic ideas from the approved KB only, each with a different
+    playbook pillar (repeated pillars get one re-pairing call). Titles with a banned phrase get one
+    automatic rewrite (one extra LLM call each).
+
+    Pillar rotation: with a `history` (posts per pillar, see `pillar_history`) the least-used pillars
+    are preferred and the least-used one comes first; `pillar` forces one pillar for every topic."""
     items = load_approved_items(kb)
     if not items:
         raise FileNotFoundError("No approved knowledge-base documents to build topics from.")
-    raw = parse_json_list(generate(_topics_prompt(items, count)))
+    forced = canonical_pillar(pillar) if pillar else None
+    if pillar and not forced:
+        raise ValueError(f"Unknown pillar: {pillar}. Choose from {list(PILLARS)}.")
+    wanted = preferred_pillars(history, count, forced)
+    raw = parse_json_list(generate(_topics_prompt(items, count, _rotation_rules(history, wanted, forced))))
     topics = [clean_topic(entry, items) for entry in raw if entry.get("title")][:count]
+    topics = _by_history(vary_pillars(topics, items, generate, wanted, forced), history)
     phrases = all_banned_phrases(items)
     return [check_topic_banned(topic, phrases, generate) for topic in topics]
 
@@ -244,14 +530,29 @@ def audience_from_kb(items: list[dict]) -> str:
     return NOT_STATED
 
 
+def bullets_under(items: list[dict], heading: str) -> list[str]:
+    """The '- ' bullet list directly under a heading in the KB (e.g. the brand guidelines)."""
+    for item in items:
+        body = item.get("sections", {}).get(heading, "")
+        bullets = re.findall(r"^\s*-\s+(.+)$", body, re.MULTILINE)
+        if bullets:
+            return [b.strip() for b in bullets]
+    return []
+
+
 def banned_phrases_from_kb(items: list[dict]) -> list[str]:
     """Bullet list under the brand guidelines' 'Banned words and phrases' heading."""
-    for item in items:
-        body = item.get("sections", {}).get("Banned words and phrases", "")
-        phrases = re.findall(r"^\s*-\s+(.+)$", body, re.MULTILINE)
-        if phrases:
-            return [p.strip() for p in phrases]
-    return []
+    return bullets_under(items, "Banned words and phrases")
+
+
+def vague_headline_words(items: list[dict]) -> list[str]:
+    """Words never allowed in slide titles ('### Vague words in headlines' in the brand guidelines)."""
+    return bullets_under(items, "Vague words in headlines")
+
+
+def generic_headline_labels(items: list[dict]) -> list[str]:
+    """Label-only titles such as 'The Claim' ('### Generic headline labels' in the brand guidelines)."""
+    return bullets_under(items, "Generic headline labels")
 
 
 def all_banned_phrases(items: list[dict]) -> list[str]:
@@ -265,9 +566,12 @@ def all_banned_phrases(items: list[dict]) -> list[str]:
 
 def banned_pattern(phrase: str) -> re.Pattern:
     """Case-insensitive, whole-word start, '-' or space interchangeable, any ending
-    ('hustle' also catches 'hustler'; 'six-figure' also catches 'six figures')."""
-    parts = [re.escape(p) for p in re.split(r"[\s\-]+", phrase.strip())]
-    return re.compile(r"\b" + r"[\s\-]+".join(parts) + r"\w*", re.IGNORECASE)
+    ('hustle' also catches 'hustler' and 'hustling'; 'navigate' catches 'navigating';
+    'six-figure' also catches 'six figures')."""
+    parts = re.split(r"[\s\-]+", phrase.strip())
+    if len(parts[-1]) > 3 and parts[-1].lower().endswith("e"):  # a dropped final 'e': navigate -> navigating
+        parts[-1] = parts[-1][:-1]
+    return re.compile(r"\b" + r"[\s\-]+".join(re.escape(p) for p in parts) + r"\w*", re.IGNORECASE)
 
 
 def find_banned(text: str, phrases: list[str]) -> list[str]:
@@ -303,19 +607,20 @@ def _angle_prompt(title: str, items: list[dict]) -> str:
 ## Topic
 {title}
 
-Pick the key fact that best fits the topic.
+Pick the key fact that best fits the topic, and the playbook pillar and tip that go with it.
 
 {_fact_rules(items)}
 
 Answer with ONLY a JSON list holding one object:
-[{{"angle": "...", "key_fact": "...", "file": "..."}}]
+[{{"angle": "...", "key_fact": "...", "file": "...", "pillar": one of {list(PILLARS)}, "tip": "..."}}]
 """
 
 
 def resolve_topic(topic: str | dict, items: list[dict], generate: Generator) -> dict:
     """Turn a topic (free text or a suggestion) into a cleaned topic dict."""
     if isinstance(topic, dict):
-        kept = {k: topic[k] for k in ("banned_checked", "warning", "original_title") if k in topic}
+        kept = {k: topic[k] for k in ("banned_checked", "warning", "original_title",
+                                       "original_pillar", "pillar_note") if k in topic}
         return {**clean_topic(topic, items), **kept}
     raw = parse_json_list(generate(_angle_prompt(topic, items)))
     return clean_topic({**(raw[0] if raw else {}), "title": topic}, items)
@@ -326,6 +631,10 @@ def render_brief(topic: dict, items: list[dict], template_name: str, platform: s
     item = find_item(items, topic["source"]) if topic["source"] != NOT_STATED else None
     failures = what_did_not_work(item) or [NOT_STATED]
     banned = banned_phrases_from_kb(items) or [NOT_STATED]
+    pillar, tip_title = topic.get("pillar", NOT_STATED), topic.get("tip", NOT_STATED)
+    tip = find_tip(playbook_tips(items), pillar, tip_title) if pillar != NOT_STATED else None
+    person = case_name(item) if item else ""
+    who = person or "the person in the case"
     lines = [
         DRAFT_STATUS,
         "",
@@ -336,11 +645,17 @@ def render_brief(topic: dict, items: list[dict], template_name: str, platform: s
         f"- **Angle:** {topic['angle']}",
         f"- **Key fact:** {topic['key_fact']}",
         f"- **Source:** {topic['source']}",
+        f"- **Pillar:** {pillar if tip else NOT_STATED}",
+        f"- **Tip:** {tip['title'] if tip else NOT_STATED}",
+        f"- **Tip source:** {'primary/' + PLAYBOOK_FILE if tip else NOT_STATED}",
         f"- **Template:** {template_name}",
         f"- **Platform:** {platform}",
         "",
         "## What didn't work (from the case)",
         *[f"- {f}" for f in failures],
+        "",
+        TIP_STEPS_HEADING,
+        *([f"- {step}" for step in tip["steps"]] if tip else [f"- {NOT_STATED}"]),
         "",
         "## Banned phrases (do not use)",
         *[f"- {b}" for b in banned],
@@ -348,6 +663,8 @@ def render_brief(topic: dict, items: list[dict], template_name: str, platform: s
         "## Rules",
         "- Use only facts from the knowledge base. If a fact is missing, write \"not stated\".",
         "- Never invent numbers.",
+        f"- The story and its numbers belong to {who} (the source file): tell it in the third person.",
+        f"- The tip is our advice from the playbook: say it as \"we\" / \"our tip\", never as something {who} did.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -370,6 +687,7 @@ def create_brief(
 
 
 BANNED_LIST_HEADING = "## Banned phrases (do not use)"
+TIP_STEPS_HEADING = "## Tip steps (from the playbook: our advice, not the case)"
 
 
 def banned_in_brief(brief_text: str, kb: KnowledgeBase) -> list[str]:
@@ -424,38 +742,84 @@ FAILED_STATUS = "status: failed"
 READY_STATUS = "status: ready"
 
 LINKEDIN_FORMAT = """LinkedIn post format (all of these are checked automatically):
-- Line 1 (hook): one short sentence (max 15 words) with a real number written in digits,
-  copied from the brief's source file (e.g. a price, a sales figure, a timeframe).
-- 120 to 200 words, not counting the disclaimer and hashtags. Aim for about 160 words:
-  the hook, 5 to 7 short paragraphs (2 or 3 of them numbered points), then the question.
-- Short paragraphs: 1 to 3 sentences each, separated by a blank line.
+Write exactly this structure, each part separated by a blank line (it lands at about
+150-180 words; aim for about 160 words, minimum 120, maximum 200, not counting the
+disclaimer and hashtags):
+
+<HOOK: one sentence, max 15 words, with a real number in digits from the brief's source file>
+
+<STORY: exactly 2 sentences, 10 to 16 words each: what happened in the person's case, in the
+third person, with their name; their facts only>
+
+<LESSON: exactly 2 sentences, 10 to 16 words each: what we take from the story, in our voice ("we")>
+
+<TIP INTRO: one short line that ends with a colon, e.g. "Our tip, if you want to try this:">
+
+1. <STEP: 1 or 2 sentences an action the reader can take, from the brief's tip steps>
+
+2. <STEP: same rules>
+
+3. <STEP: optional third step, same rules>
+
+<REALITY CHECK: exactly 2 sentences, 10 to 16 words each: the honest detail about effort, time
+or what did not work, from the case (attributed to the person) or from the tip's limits>
+
+<one question to the reader>
+
+<the disclaimer>
+
+Rules:
+- Every part above is required (the third step is optional); do not merge, drop or reorder parts.
+- The steps talk to the reader ("Write down...", "Ask..."). They never name the person in the case.
+- No paragraph has more than 3 sentences.
 - At most 3 hashtags, all on one line at the very end, after the disclaimer.
 - The last body line is ONE question to the reader (ending with "?").
 - Then, on its own line, the disclaimer exactly as written below.
 - No "Visual:" lines, no emojis, no headings, no markdown bold."""
 
 INSTAGRAM_FORMAT = """Instagram carousel format (all of these are checked automatically):
-This layout overrides the template: use the template only for the order of ideas
-across the slides. Write exactly this skeleton, plain text, no markdown, no headings:
+This layout overrides the template: use the template only for the angle of the lesson.
+Write exactly this skeleton, plain text, no markdown, no headings:
 
-Slide 1: <title, max 6 words>
+Slide 1: <headline, max 6 words>
 <slide text, max 25 words>
+Icon: <one icon name from the icon list below>
 Visual: <a generic scene: anonymous hands, a desk with notes, a product mock-up>
+Proof: <OPTIONAL, see below>
 
-Slide 2: <title>
+Slide 2: <headline>
 <text>
+Icon: <icon name>
 Visual: <generic scene>
 
 ... and so on up to Slide 7 ...
 
 Caption: <caption text>
 
+Slide roles (same order as every post: hook, story, lesson, tip, reality check, question):
+- Slide 1 HOOK (cover): its TEXT (not its headline) uses a real number written in digits, copied from the
+  brief's source file; its headline is words only.
+- Slide 2 STORY: what happened to the person, in the third person, with their name; their facts only.
+- Slide 3 LESSON: what we take from the story, in our voice ("we").
+- Slide 4 TIP, first step: the text starts with "Our tip, step 1:" and gives one action for the reader.
+  The headline states the action (e.g. "List the questions you get").
+- Slide 5 TIP, next step: the text starts with "Step 2:" (add "Step 3:" in the same text if the tip has
+  a third step). The headline states the action. Steps never name the person in the case.
+- Slide 6 REALITY CHECK (shown on a terracotta background): the honest detail about effort, time or
+  what did not work. Its headline states that detail itself (e.g. "Content took most of his time"),
+  never "Reality check".
+- Slide 7 QUESTION: the headline is a short question to the reader or states the lesson
+  (e.g. "Which question do you answer most?"), never "Takeaway" or "Key takeaway"; the text is one
+  sentence, then the disclaimer exactly as written below (it does not count towards the 25 words),
+  and its own "Icon:" and "Visual:" lines like every other slide.
+
 Rules:
-- Exactly 7 slides, numbered "Slide 1:" to "Slide 7:", each with a title, text and a "Visual:" line.
-- Slide 1 text uses a real number written in digits, copied from the brief's source file.
-- Slide 7: title, one takeaway, the disclaimer exactly as written below (it does not count
-  towards the 25 words), and its own "Visual:" line like every other slide.
+- Exactly 7 slides, numbered "Slide 1:" to "Slide 7:", each with a title, text, an "Icon:" line
+  and a "Visual:" line.
 - "Visual:" lines never name a person and never ask for a photo, portrait or likeness of anyone.
+- "Proof:" is an optional small line at the bottom of a story slide (at most 2 in the carousel), e.g.
+  "Proof: 6,000+ products · 50+ countries": max 8 words, only numbers copied exactly from the brief's
+  source case file, and never a number already in that slide's headline or text. Leave it out if unsure.
 - After the slides:
     Caption: <max 80 words, exactly one question, at most 5 hashtags at the end>"""
 
@@ -481,8 +845,10 @@ def _publish_prompt(
     platform: str,
     fix_instructions: str = "",
     previous_draft: str = "",
+    revision: str = "",
 ) -> str:
-    """Prompt for one platform's post from the approved brief, template and approved KB."""
+    """Prompt for one platform's post from the approved brief, template and approved KB.
+    `revision` (from `_revision_block`) turns it into an ITERATE prompt: same rules, one post to change."""
     template_name = brief_field(brief_text, "Template")
     template = load_template(template_name if template_name in TEMPLATES else TEMPLATES[0])
     banned = all_banned_phrases(items)
@@ -506,8 +872,22 @@ def _publish_prompt(
 ## Template structure (order of ideas)
 {template}
 
+## Content model: STORY + PRACTICAL TIP
+Every post follows this order: Hook (a real fact from the case) -> Lesson -> Tip (2-3 concrete steps)
+-> Reality check -> Question + the exact disclaimer.
+- The STORY is someone else's: tell it in the third person with the person's name, using only the
+  facts and numbers of the brief's source file. Never tell it as ours.
+- The TIP is our advice: build it on the brief's "Tip steps (from the playbook)", in our voice
+  ("our tip", "we would"). You may shorten or adapt the steps for this story, but add no numbers,
+  prices, timeframes or income figures to them, and never say the person followed our tip.
+{_tip_marker(platform)}
+
 ## Rules
 - Build the post on the brief's key fact and source file. Name the person once, in words.
+- Never merge two facts into one sentence about cause or time. Each number keeps its own context
+  from the case file. Wrong: "Alex earned $2,000 a month in just five weeks" (the file says
+  "$2,000 revenue per month" and, separately, "about five weeks until first client, $1,600 in
+  total that month"). Right: "Alex found his first client after about 5 weeks." (numbers in digits)
 - Every number (including %, $ and €) must be copied from the knowledge base or the brief.
   If you really need a rough figure, write "(estimate)" right after it. Never invent numbers.
 - Include one honest detail about effort, time or what did not work (see the brief).
@@ -522,8 +902,48 @@ def _publish_prompt(
 {brand_disclaimer(items)}
 
 ## {PLATFORM_FORMATS[platform]}
-{fix}
+{_headline_rules(items) if platform == "instagram" else ""}
+{revision}{fix}
 Answer with ONLY the post text, nothing before or after it."""
+
+
+def _tip_marker(platform: str) -> str:
+    if platform == "instagram":
+        return ('- These parts map onto the 7 slides of the carousel format below (slide roles); never write\n'
+                '  paragraphs or a numbered list. Make the switch visible: slide 4\'s text starts with\n'
+                '  "Our tip, step 1:" and slide 5\'s with "Step 2:".')
+    return ('- Make the switch visible: the tip starts with its own line, e.g. "Our tip, if you want to try this:",\n'
+            '  followed by the numbered steps.')
+
+
+def _icon_rules() -> str:
+    """The icon allowlist from config/brand.json, for the 'Icon:' line of each slide."""
+    icons = icon_allowlist()
+    if not icons:
+        return ""
+    listed = "\n".join(f"  - {name}: {use}" for name, use in icons.items())
+    return f"""
+Icons (the "Icon:" line of each slide, checked automatically):
+- Write exactly one name from this list, the one that best matches the slide's headline.
+  Use the name as written; never invent another icon.
+{listed}"""
+
+
+def _headline_rules(items: list[dict]) -> str:
+    """Slide-title rules for the carousel; word lists come from the brand guidelines."""
+    vague = ", ".join(f'"{w}"' for w in vague_headline_words(items))
+    labels = ", ".join(f'"{w}"' for w in generic_headline_labels(items))
+    return f"""
+Headlines (the text after "Slide N:", checked automatically):
+- Headlines are WORDS: an insight, a tension or an honest truth from the story. Max 6 words.
+  Style: "The first year was the slow part.", "She kept her day job.", "Nobody mentions the SEO part."
+- Headlines contain NO numbers at all (no digits, no $, €, £ or %): not alone, not at the start,
+  not in the middle. Wrong: "He earned $2,000 a month" over a text with $2,000. Right: "The money came
+  slowly" over "Alex earned $2,000 revenue per month." The number belongs in the slide text, once.
+- Never these vague words: {vague}.
+- Never a label on its own: {labels}.
+- Results stay attributed to the person ("Alex earned $2,000 a month"), never "you can earn".
+{_icon_rules()}"""
 
 
 def strip_fences(text: str) -> str:
@@ -557,14 +977,105 @@ def publish_post(
     return strip_fences(generate(prompt)) + "\n"
 
 
-def version_label(attempt: int) -> str:
-    """0 -> 'v1', 1 -> 'v1b', 2 -> 'v1c', ..."""
-    return "v1" if attempt == 0 else f"v1{chr(ord('a') + attempt)}"
+# ----------------------------------------------------------------------- ITERATE
 
 
-def save_post(text: str, run_dir: Path, platform: str, attempt: int) -> Path:
+def _revision_block(post_text: str, feedback: str, platform: str) -> str:
+    return f"""
+## REVISION: change the current post so it follows the human feedback
+This is not a new post. Start from the current post below.
+- Change ONLY what the feedback asks for; keep every other line word for word
+  (same order, same slide numbers, same Icon: and Visual: lines unless the feedback is about them).
+- The feedback may cover several platforms. This is the {platform} post: apply only the parts that
+  fit it (e.g. "slide 1" is about the Instagram carousel) and ignore the rest.
+- All the rules above still apply and win over the feedback. If the feedback asks for something
+  they forbid (an invented number, a promise to the reader, a banned word, a label headline,
+  a changed disclaimer), do not do that part.
+- If the feedback asks for another person's story, use only that person's file from the knowledge
+  base: their name, their numbers, their "what did not work". Do not mix in the first person's facts.
+- Keep the {platform} format above exactly (structure, slide count, disclaimer word for word).
+
+### Current post (the version to revise)
+{post_text.strip()}
+
+### Human feedback
+{feedback.strip()}
+"""
+
+
+def revise_post(
+    post_text: str,
+    feedback: str,
+    brief_path: Path,
+    kb: KnowledgeBase,
+    platform: str,
+    generate: Generator = generate_text,
+    fix_instructions: str = "",
+    previous_draft: str = "",
+) -> str:
+    """ITERATE: one LLM call -> the post revised to follow `feedback`, with the PUBLISH rules
+    (approved KB only, no invented numbers, no merged facts, no income promises, no label
+    headlines, exact disclaimer). Refuses an unapproved brief, like `publish_post`."""
+    if platform not in POST_PLATFORMS:
+        raise ValueError(f"Unknown post platform: {platform}. Choose from {POST_PLATFORMS}.")
+    if not brief_is_approved(brief_path):
+        raise PermissionError(f"Brief is not approved (first line must be '{APPROVED_STATUS}'): {brief_path}")
+    if not feedback.strip():
+        raise ValueError("Feedback is empty: nothing to revise.")
+    items = load_approved_items(kb)
+    brief_text = brief_path.read_text(encoding="utf-8")
+    current = re.sub(r"\Astatus:[^\n]*\n+", "", post_text.lstrip())  # the status line is not part of the post
+    prompt = _publish_prompt(brief_text, items, platform, fix_instructions, previous_draft,
+                             revision=_revision_block(current, feedback, platform))
+    return strip_fences(generate(prompt)) + "\n"
+
+
+_FRONT_NAME = re.compile(r"^name:\s*(.+)$", re.MULTILINE)
+
+
+def case_name(item: dict) -> str:
+    """The `name:` of a case file's front matter, without "(...)" notes; '' if none."""
+    match = _FRONT_NAME.search(item["text"])
+    return re.sub(r"\(.*?\)", "", match.group(1)).strip() if match else ""
+
+
+def _names_in(text: str, item: dict) -> bool:
+    name = case_name(item)
+    parts = [name] + [w for w in name.split() if w[:1].isupper() and len(w) >= 3] if name else []
+    return any(re.search(rf"\b{re.escape(p)}\b", text) for p in parts)
+
+
+def story_items(brief_text: str, items: list[dict], post_text: str = "") -> list[dict]:
+    """The case file(s) a post is about: the brief's source, unless the post names another
+    person and not the brief's one (feedback like "use Simi's story instead"). [] if unknown."""
+    source = brief_field(brief_text, "Source")
+    brief_item = find_item(items, source) if source and source != NOT_STATED else None
+    if post_text:
+        if brief_item and _names_in(post_text, brief_item):
+            return [brief_item]
+        named = [i for i in items if is_fact_source(i) and case_name(i) and _names_in(post_text, i)]
+        if named:
+            return named
+    return [brief_item] if brief_item else []
+
+
+def version_label(attempt: int, round_no: int = 1) -> str:
+    """Round 1: 0 -> 'v1', 1 -> 'v1b', 2 -> 'v1c'. Round 2 (first feedback): 'v2', 'v2b', ..."""
+    return f"v{round_no}" if attempt == 0 else f"v{round_no}{chr(ord('a') + attempt)}"
+
+
+_VERSION = re.compile(r"_v(\d+)[a-z]?\.md$")
+
+
+def version_round(path: Path | str) -> int:
+    """'linkedin_v2b.md' -> 2; 1 if the name has no version."""
+    match = _VERSION.search(Path(path).name)
+    return int(match.group(1)) if match else 1
+
+
+def save_post(text: str, run_dir: Path, platform: str, attempt: int, round_no: int = 1) -> Path:
     """Save to <run_dir>/<platform>_<version>.md. Never overwrites an existing file."""
-    path = Path(run_dir) / f"{platform}_{version_label(attempt)}.md"
+    path = Path(run_dir) / f"{platform}_{version_label(attempt, round_no)}.md"
     if path.exists():
         raise FileExistsError(f"Refusing to overwrite {path}")
     return save_output(text, path)

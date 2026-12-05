@@ -25,6 +25,62 @@
 - Never use or suggest a photo, portrait or likeness of a person from an external case study. Illustrate their story with generic scenes instead: anonymous hands at work, a desk with notes, a simple product mock-up.
 - For a LinkedIn post, prefer one strong image or a simple, readable carousel. Keep visual claims consistent with the written post and its disclaimer.
 
+## Visual identity
+
+Calm, warm and bold: text-only slides with big headlines and big real numbers. The code reads these values from `config/brand.json`; change both together.
+
+- **Dark green:** #2F4A3A — background of the cover (slide 1) and the last slide (slide 7)
+- **Terracotta:** #C4673F — background of the reality-check slide (slide 6); numbers on cream slides
+- **Cream:** #F4EDE4 — background of the other slides; text on green and terracotta
+- **Near-black:** #1E1E1E — text on cream slides
+- Numbers are shown once, at normal size, in the slide text. No boxes behind numbers; at most one subtle accent per slide (the first number in terracotta text on cream slides). An optional small "proof line" at the bottom of a slide (e.g. "6,000+ products · 50+ countries") holds only numbers from the case file.
+- Contrast: every text colour meets WCAG AA for large text (3:1). Cream on green is 8.4:1, near-black on cream 14.4:1, cream on terracotta and terracotta on cream 3.4:1. Terracotta text on green (2.5:1) is never used.
+- **Font:** Inter (SIL Open Font License). ExtraBold for headlines (cover about 110 px, other slides about 80 px), Medium for body text (about 44 px, never smaller than 36 px).
+- **Layout:** the content block is centred vertically: icon, headline, text. Numbers are never shown big (no "hero number").
+- **Icons:** one simple line icon per slide, above the headline, matching the headline. Lucide icons (ISC licence), only these: calendar, hourglass, handshake, message-circle, file-text, pencil, notebook-pen, flask-conical, square-check, search, scale, layers, book-open, lightbulb, circle-alert, eye, sprout, footprints, puzzle, mountain. Never icons of people, money, trophies, rockets or clocks. Terracotta on cream slides, cream on green and terracotta slides.
+- **Logo text:** The Know How
+- **Tagline:** Grow what you know
+
+## Headlines
+
+Slide titles are headlines. They must make someone stop and read.
+
+- Maximum 6 words.
+- Headlines are words: an insight, a tension or an honest truth from the story. Good: "The first year was the slow part.", "She kept her day job.", "Nobody mentions the SEO part."
+- No numbers in headlines: never a headline made only of a number, and never a number at the start. The number belongs in the slide text, and appears at most once per slide.
+- Results stay attributed to the person ("Alex earned $2,000 a month"), never "you can earn".
+- Never start a headline with a label and a colon ("Takeaway: …", "Challenge: …").
+- Never merge two facts into one claim about cause or time. Each number keeps its own context from the case file.
+
+### Vague words in headlines
+
+- success
+- journey
+- unlock
+- dream
+- secret
+- ultimate
+
+### Generic headline labels
+
+- The Claim
+- The Reality
+- Takeaway
+- Key Takeaway
+- Reflect
+- Conclusion
+- Introduction
+- Challenges faced
+- Challenges
+- The challenge
+- Lessons learned
+- Key lessons
+- Reality check
+- Final thoughts
+- Next steps
+- Summary
+- Common assumptions
+
 ## Banned words and phrases
 
 Do not use these words or phrases in our posts:

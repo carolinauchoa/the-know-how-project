@@ -93,6 +93,11 @@ python src/case_collector.py --query "recruiter sells interview guide side incom
 
 Then open each new draft in `knowledge_base/secondary/case_studies/`, check it against the source, and set `status: approved`.
 
+Every post is a STORY + PRACTICAL TIP: one real story from an approved case, then one tip from our playbook
+(`knowledge_base/primary/playbook.md`, pillars Find it / Package it / Price it / Reality check). The playbook is a
+draft: review it and change its first line to `status: approved`. Until then `python -m src.main` stops with
+"No approved playbook" before any LLM call.
+
 To suggest topics, write a brief and approve it (FR-006, monitor + brief):
 
 ```bash
@@ -114,6 +119,26 @@ post that passes or that you accept gets `status: ready`.
 python -m src.main --no-collect --platform both
 python -m src.main --brief outputs/<run>/brief.md --platform linkedin   # publish an approved brief
 python -m src.hype_check path/to/post.md --platform linkedin           # check any post, e.g. ChatGPT's Post B
+python -m src.image_renderer outputs/<run>/instagram_v1.md             # render a ready post as PNGs
 ```
+
+Ready posts are rendered as text-only images in the brand colours (`config/brand.json`):
+`slides/slide_01.png` … `slide_07.png` (Instagram, 1080x1350) and `linkedin_cover.png`
+(1200x1200). Use `--no-images` to skip. Photo ideas from the `Visual:` lines go to
+`slides/visual_notes.md`.
+
+When the posts are ready the pipeline asks `[f]eedback / [d]one` (FR-006, iterate). Type
+`f`, then one line of feedback, e.g. `less formal, stronger slide 1 headline, use Simi's story instead`.
+The feedback goes to every ready post of the run (each platform takes only the parts that fit it):
+
+- `feedback_v1.md`: your feedback.
+- `linkedin_v2.md`, `instagram_v2.md`: the revised posts, with the same rules and checks as v1:
+  hype check, one automatic retry (`v2b`), then accept anyway / regenerate / quit, then the fact check.
+  v1 is never overwritten. A v2 that does not pass is not marked ready; v1 stays the ready version.
+- `slides_v2/` and `linkedin_cover_v2.png`: images for the ready v2 posts.
+- `changes_v1_to_v2.md`: your feedback, what changed (slide by slide / paragraph by paragraph),
+  and the hype check and fact check results of v1 and v2 side by side.
+
+Give feedback again for v3, v4…, or `d` when you are done. `--no-iterate` skips the question.
 
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)

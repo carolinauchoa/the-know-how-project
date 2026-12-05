@@ -8,7 +8,11 @@ from src.document_processor import parse_markdown_sections, read_text
 # Collections whose documents must be human-reviewed before use. The case
 # collector writes `status: draft` files here; only `status: approved` ones load.
 REVIEWED_COLLECTIONS = {"secondary"}
+# Files that load only when their FIRST line is `status: approved`, in any collection
+# (we draft them with the AI and approve them ourselves).
+REVIEWED_FILES = {"playbook.md"}
 _APPROVED = re.compile(r"^status:\s*approved\s*$", re.MULTILINE)
+_FIRST_LINE_STATUS = re.compile(r"\A\s*status:\s*(\w+)\s*$", re.MULTILINE | re.IGNORECASE)
 
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -22,6 +26,25 @@ def has_content(text: str) -> bool:
 def is_approved(text: str) -> bool:
     """True if the document carries a `status: approved` line."""
     return bool(_APPROVED.search(text))
+
+
+def first_line_status(text: str) -> str:
+    """'draft' / 'approved' / ... from a first line `status: ...`; '' if there is none."""
+    match = _FIRST_LINE_STATUS.match(text)
+    return match.group(1).lower() if match else ""
+
+
+def needs_review_skip(collection: str, name: str, text: str) -> bool:
+    """True if the document must not be used yet.
+    - secondary (case studies): needs a `status: approved` line (front matter);
+    - a REVIEWED_FILES file (the playbook): its first line must be `status: approved`;
+    - any other file whose first line is `status: ...`: that status must be approved."""
+    if collection in REVIEWED_COLLECTIONS:
+        return not is_approved(text)
+    if name in REVIEWED_FILES:
+        return first_line_status(text) != "approved"
+    status = first_line_status(text)
+    return bool(status) and status != "approved"
 
 
 class KnowledgeBase:
@@ -61,7 +84,7 @@ class KnowledgeBase:
                 if not has_content(text):
                     warnings.append(f"Skipped empty document: {rel_path}")
                     continue
-                if collection in REVIEWED_COLLECTIONS and not is_approved(text):
+                if needs_review_skip(collection, path.name, text):
                     warnings.append(f"Skipped unapproved document: {rel_path}")
                     continue
                 sections = parse_markdown_sections(text) if path.suffix.lower() == ".md" else {"Content": text}

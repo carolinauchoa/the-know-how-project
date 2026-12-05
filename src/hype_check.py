@@ -16,12 +16,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .content_pipeline import (
+    NOT_STATED,
     all_banned_phrases,
     banned_phrases_from_kb,
+    brief_field,
     find_banned,
+    find_item,
+    generic_headline_labels,
     is_fact_source,
     load_approved_items,
+    vague_headline_words,
 )
+from .brand_config import icon_allowlist
 from .knowledge_base import KnowledgeBase
 from .prompt_templates import MissingDisclaimerError, brand_disclaimer
 
@@ -48,10 +54,17 @@ _HASHTAG = re.compile(r"(?<![\w&])#\w+")
 _KB_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _POST_NUMBER = re.compile(r"(?<![A-Za-z\d.,])[$€£]?\s?\d[\d,]*(?:\.\d+)?(?:\s?%|[kKmM]\b)?")
 _LIST_MARKER = re.compile(r"^\s*\d+[.)]\s+", re.MULTILINE)
+# "Our tip, step 1:" / "Step 2:" — a tip step label, not a number to ground.
+STEP_LABEL = re.compile(r"(?:\bour\s+tip\s*,?\s*)?\bstep\s+\d+\s*[:.]", re.IGNORECASE)
 _SLIDE = re.compile(r"^[#*_ \t]*slide[ \t]+(\d+)[ \t]*[:.\-–][ \t]*[*_]*[ \t]*(.*?)[*_]*[ \t]*$",
                     re.IGNORECASE | re.MULTILINE)
 _CAPTION = re.compile(r"^[#*_\s]*caption\s*:[*_]*\s*", re.IGNORECASE | re.MULTILINE)
 _VISUAL = re.compile(r"^[*_\s-]*visual\s*:[*_]*\s*(.*)$", re.IGNORECASE)
+_ICON = re.compile(r"^[*_\s-]*icon\s*:[*_]*\s*(.*)$", re.IGNORECASE)
+_PROOF = re.compile(r"^[*_\s-]*proof\s*:[*_]*\s*(.*)$", re.IGNORECASE)
+# A headline that starts with a number: "6,000 products sold", "$2,000 a month", "50+ countries".
+_NUMBER_FIRST = re.compile(r"^[*_\s\"“']*[$€£]?\s*\d")
+PROOF_MAX_WORDS = 8
 _SECOND_PERSON = re.compile(r"\b(you|your|yours|you're|you'll|you’re|you’ll)\b", re.IGNORECASE)
 _INCOME_WORD = re.compile(r"\b(earn\w*|mak(e|es|ing)|income\w*|revenue\w*)\b", re.IGNORECASE)
 _MONEY = re.compile(r"[$€£]\s?\d|\b\d[\d,.]*\s?(k|dollars?|euros?|pounds?|usd|eur)\b", re.IGNORECASE)
@@ -84,6 +97,10 @@ class Rules:
     disclaimer: str
     people: list[str]
     known_numbers: set[str] = field(default_factory=set)
+    vague_title_words: list[str] = field(default_factory=list)
+    generic_title_labels: list[str] = field(default_factory=list)
+    allowed_icons: list[str] = field(default_factory=list)  # from config/brand.json; empty = no icon check
+    case_numbers: set[str] = field(default_factory=set)  # numbers of the brief's source case (proof lines)
 
 
 # --------------------------------------------------------------------- loading
@@ -121,6 +138,16 @@ def _normalise_number(raw: str) -> str:
     return digits[:-2] if digits.endswith(".0") else digits
 
 
+def number_matches(text: str) -> list[re.Match]:
+    """Every number / % / $ / € amount in a text, found the same way as the numbers check."""
+    return [m for m in _POST_NUMBER.finditer(text) if _normalise_number(m.group(0))]
+
+
+def normalise_number(raw: str) -> str:
+    """'$22,000' -> '22000' (public alias, used by the image renderer)."""
+    return _normalise_number(raw)
+
+
 def load_rules(kb: KnowledgeBase, brief_text: str = "") -> Rules:
     """Banned phrases (brand guidelines + prompt_templates anti-slop list), the exact
     disclaimer, case-study people and the numbers allowed (fact files + brief)."""
@@ -133,7 +160,13 @@ def load_rules(kb: KnowledgeBase, brief_text: str = "") -> Rules:
     for item in items:
         if is_fact_source(item):
             known |= numbers_in(item["text"])
-    return Rules(banned=banned, disclaimer=disclaimer, people=case_study_people(kb), known_numbers=known)
+    source = brief_field(brief_text, "Source") if brief_text else ""
+    case = find_item(items, source) if source and source != NOT_STATED else None
+    case_numbers = numbers_in(case["text"]) if case else set()
+    return Rules(banned=banned, disclaimer=disclaimer, people=case_study_people(kb), known_numbers=known,
+                 case_numbers=case_numbers,
+                 vague_title_words=vague_headline_words(items), generic_title_labels=generic_headline_labels(items),
+                 allowed_icons=list(icon_allowlist()))
 
 
 # ---------------------------------------------------------------------- helpers
@@ -189,7 +222,7 @@ def check_disclaimer(text: str, rules: Rules, where: str = "") -> CheckResult:
 def check_numbers(text: str, rules: Rules) -> CheckResult:
     """Every number / % / $ / € amount must be in the KB or brief, or carry '(estimate)'."""
     body = _HASHTAG.sub(" ", _LIST_MARKER.sub("", _SLIDE.sub(lambda m: m.group(2), text)))
-    body = _URL.sub(" ", body)
+    body = STEP_LABEL.sub(" ", _URL.sub(" ", body))
     unsupported, estimates, grounded = [], [], []
     for match in _POST_NUMBER.finditer(body):
         raw = match.group(0).strip()
@@ -310,7 +343,8 @@ def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
 
 
 def split_instagram(text: str) -> tuple[list[dict], str]:
-    """-> ([{'number', 'title', 'body', 'visual'}], caption)."""
+    """-> ([{'number', 'title', 'body', 'visual', 'icon', 'proof'}], caption). 'Visual:', 'Icon:' and
+    'Proof:' lines are not part of the slide text."""
     caption = ""
     caption_match = _CAPTION.search(text)
     if caption_match:
@@ -322,13 +356,34 @@ def split_instagram(text: str) -> tuple[list[dict], str]:
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         lines = text[mark.end(): end].splitlines()
         visuals = [m.group(1).strip() for l in lines if (m := _VISUAL.match(l))]
-        rest = [l.strip() for l in lines if l.strip() and not _VISUAL.match(l) and l.strip() != "---"]
+        icons = [m.group(1).strip().strip("*_`\"'").lower() for l in lines if (m := _ICON.match(l))]
+        proofs = [m.group(1).strip() for l in lines if (m := _PROOF.match(l))]
+        rest = [l.strip() for l in lines if l.strip() and not _VISUAL.match(l) and not _ICON.match(l)
+                and not _PROOF.match(l) and l.strip() != "---"]
         title = mark.group(2).strip()
         if not title and rest:  # title written on the line below "Slide N:"
             title = rest.pop(0).strip("*_ ")
         slides.append({"number": int(mark.group(1)), "title": title,
-                       "body": "\n".join(rest), "visual": visuals[0] if visuals else ""})
+                       "body": "\n".join(rest), "visual": visuals[0] if visuals else "",
+                       "icon": icons[0] if icons else "", "proof": proofs[0] if proofs else ""})
     return slides, caption
+
+
+# "Takeaway: start small", "Challenge: time" — one to three words, then a colon.
+_LABEL_PREFIX = re.compile(r"^[*_\s]*[A-Za-z][A-Za-z'’]*(?:\s+[A-Za-z][A-Za-z'’]*){0,2}\s*:\s*\S")
+
+
+def _label_key(title: str) -> str:
+    """'**The Claim:**' -> 'the claim' (for comparing a title with the generic labels)."""
+    return re.sub(r"[^\w\s]", "", title).strip().lower()
+
+
+def _number_title(title: str) -> bool:
+    """True if a headline starts with a number, or is only numbers and symbols ("6,000+", "$2,000")."""
+    cleaned = re.sub(r"[*_\"“”']", "", title).strip()
+    if not cleaned:
+        return False
+    return bool(_NUMBER_FIRST.match(cleaned)) or not re.search(r"[A-Za-z]{2,}", cleaned)
 
 
 def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
@@ -344,6 +399,68 @@ def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
     results.append(CheckResult(f"Slide titles (1–{SLIDE_TITLE_MAX_WORDS} words)", bool(slides) and not long_titles,
                                "Failed: " + _quote(long_titles) if long_titles
                                else "All titles OK" if slides else NO_SLIDES))
+
+    vague = [f"Slide {s['number']}: {s['title']} ({', '.join(hits)})" for s in slides
+             if (hits := find_banned(s["title"], rules.vague_title_words))]
+    results.append(CheckResult("Slide titles: no vague words", not vague,
+                               "Vague: " + _quote(vague) if vague
+                               else f"None of {len(rules.vague_title_words)} vague words used"))
+
+    labels = {_label_key(label) for label in rules.generic_title_labels}
+    generic = [f"Slide {s['number']}: {s['title']}" + (" (label + colon)" if _LABEL_PREFIX.match(s["title"]) else "")
+               for s in slides if _label_key(s["title"]) in labels or _LABEL_PREFIX.match(s["title"])]
+    results.append(CheckResult("Slide titles: not generic labels", not generic,
+                               "Label only: " + _quote(generic) if generic else "All titles are specific"))
+
+    number_titles = [f"Slide {s['number']}: {s['title']}" for s in slides if _number_title(s["title"])]
+    results.append(CheckResult("Slide titles: words first (no number-only or number-first)", not number_titles,
+                               "Starts with a number or is only a number: " + _quote(number_titles)
+                               + ". Headlines are words (an insight, tension or honest truth); the number "
+                               "belongs in the slide text" if number_titles else "All titles start with words"))
+
+    repeated = []
+    for s in slides:
+        seen: dict[str, str] = {}  # number -> where it was first seen
+        for where, part in (("headline", s["title"]), ("text", remove_disclaimer(s["body"], rules.disclaimer)),
+                            ("proof line", s.get("proof", ""))):
+            for match in number_matches(STEP_LABEL.sub(" ", part)):
+                raw, value = match.group(0).strip(), normalise_number(match.group(0).strip())
+                if value in seen:
+                    fix = ("rewrite the headline in words, with no number" if "headline" in (seen[value], where)
+                           else "keep it once, in the text" if where != "proof line"
+                           else "remove it from the proof line")
+                    repeated.append(f"Slide {s['number']}: {raw} is in the {seen[value]} and the {where}: {fix}")
+                else:
+                    seen[value] = where
+    results.append(CheckResult("Each number at most once per slide", not repeated,
+                               "Repeated on the same slide: " + _quote(repeated)
+                               if repeated else "No number repeated on a slide"))
+
+    proof_problems = []
+    allowed = rules.case_numbers or rules.known_numbers
+    for s in slides:
+        if not s.get("proof"):
+            continue
+        if len(words(s["proof"])) > PROOF_MAX_WORDS:
+            proof_problems.append(f"Slide {s['number']}: {s['proof']} (more than {PROOF_MAX_WORDS} words)")
+        outside = [m.group(0).strip() for m in number_matches(s["proof"])
+                   if normalise_number(m.group(0).strip()) not in allowed]
+        if outside:
+            proof_problems.append(f"Slide {s['number']}: {', '.join(outside)} not in the case file")
+        if not number_matches(s["proof"]):
+            proof_problems.append(f"Slide {s['number']}: {s['proof']} (a proof line holds numbers from the case)")
+    proofs = [s for s in slides if s.get("proof")]
+    results.append(CheckResult("Proof lines: case-file numbers only", not proof_problems,
+                               "Failed: " + _quote(proof_problems) if proof_problems
+                               else f"{len(proofs)} proof line(s) OK" if proofs else "No proof lines (optional)"))
+
+    if rules.allowed_icons:
+        bad_icons = [f"Slide {s['number']}: " + (f'"{s["icon"]}" is not in the allowlist' if s["icon"]
+                                                  else "no Icon: line")
+                     for s in slides if s["icon"] not in rules.allowed_icons]
+        results.append(CheckResult("Every slide has an allowed Icon:", bool(slides) and not bad_icons,
+                                   "Failed: " + _quote(bad_icons) + f". Allowed: {', '.join(rules.allowed_icons)}"
+                                   if bad_icons else "All icons from the allowlist" if slides else NO_SLIDES))
 
     long_bodies = []
     for s in slides:
@@ -386,10 +503,82 @@ def check_post(text: str, platform: str, rules: Rules) -> list[CheckResult]:
         results += check_instagram_format(text, rules)
     else:
         raise ValueError(f"Unknown platform: {platform}. Use 'linkedin' or 'instagram'.")
+    results.append(check_has_tip(text, platform, rules))
     results.append(check_numbers(text, rules))
     results.append(check_income_promise(text, rules))
     results.append(check_visuals(text, rules))
     return results
+
+
+# ---------------------------------------------------------------------- has_tip
+
+MIN_TIP_STEPS = 2
+HAS_TIP = "Has a practical tip (has_tip)"
+_STEP_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(.+)$")
+_STORY_START = re.compile(r"^(he|she|they|his|her|their|it|this|that)\b", re.IGNORECASE)
+_INSTAGRAM_STEP = re.compile(r"^\s*(?:our\s+tip\s*,?\s*)?step\s+\d+\s*[:.]\s*(.*)", re.IGNORECASE)
+
+
+def _is_reader_step(step: str, people: list[str]) -> bool:
+    """A step for the reader, not a line of the story: it does not start with he/she/they...
+    and does not name a person from the case studies."""
+    step = step.strip()
+    if not step or _STORY_START.match(step):
+        return False
+    return not any(re.search(rf"\b{re.escape(p)}\b", step) for p in people)
+
+
+def tip_steps(text: str, platform: str, people: list[str] | None = None) -> list[str]:
+    """The reader steps of the post's tip section.
+    LinkedIn: a line ending with ':' (the tip intro, e.g. "Our tip, if you want to try this:")
+    followed by numbered or bulleted lines (blank lines allowed between them).
+    Instagram: slides whose headline or text starts with "Step N:" (or "Our tip, step N:"); a second
+    "Step N:" in the same slide text counts as another step."""
+    people = people or []
+    text = strip_status(text)
+    if platform == "instagram":
+        slides, _ = split_instagram(text)
+        steps = []
+        for slide in slides:
+            body = " ".join(slide["body"].split())
+            if _INSTAGRAM_STEP.match(slide["title"]):  # "Slide 4: Our tip, step 1: Plan your time"
+                body = f'{slide["title"]} {body}'
+            if _INSTAGRAM_STEP.match(body):
+                parts = [m.strip() for m in re.split(r"(?:our\s+tip\s*,?\s*)?\bstep\s+\d+\s*[:.]", body,
+                                                      flags=re.IGNORECASE) if m.strip()]
+                steps += [p for p in parts if _is_reader_step(p, people)]
+        return steps
+    best: list[str] = []
+    lines = [l.strip() for l in text.splitlines()]
+    for i, line in enumerate(lines):
+        if not line.endswith(":") or _STEP_LINE.match(line):
+            continue
+        steps = []
+        for following in lines[i + 1:]:
+            if not following:
+                continue
+            match = _STEP_LINE.match(following)
+            if not match:
+                break
+            steps.append(match.group(1))
+        steps = [s for s in steps if _is_reader_step(s, people)]
+        if len(steps) > len(best):
+            best = steps
+    return best
+
+
+def check_has_tip(text: str, platform: str, rules: Rules | None = None) -> CheckResult:
+    """has_tip: the post must give the reader an actionable tip of at least 2 steps, not only a story."""
+    steps = tip_steps(text, platform, rules.people if rules else [])
+    if len(steps) >= MIN_TIP_STEPS:
+        return CheckResult(HAS_TIP, True, f"{len(steps)} step(s) for the reader: " + _quote(steps, 3))
+    where = ('a line ending with ":" (e.g. "Our tip, if you want to try this:") followed by at least '
+             f'{MIN_TIP_STEPS} numbered steps' if platform == "linkedin"
+             else f'at least {MIN_TIP_STEPS} slides whose text (or headline) starts with "Our tip, step 1:" / "Step 2:"')
+    found = f"found {len(steps)} reader step(s)" + (f": {_quote(steps, 3)}" if steps else "")
+    return CheckResult(HAS_TIP, False,
+                       f"Story only: no practical tip ({found}). Add the tip from the brief's playbook: {where}, "
+                       "written to the reader, never naming the person in the case")
 
 
 # ------------------------------------------------------------------- reporting

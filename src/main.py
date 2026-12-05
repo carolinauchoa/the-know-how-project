@@ -1,38 +1,51 @@
 """Command-line entry point (FR-006):
-MONITOR -> BRIEF -> human approval -> PUBLISH -> HYPE CHECK (one automatic retry).
+MONITOR -> BRIEF -> human approval -> PUBLISH -> HYPE CHECK (one automatic retry) -> IMAGES
+-> ITERATE ([f]eedback -> v2, v3... with the same checks, until [d]one).
 
 Examples:
     python -m src.main --topic "Etsy ads took time to work" --platform both --template claim_vs_reality
     python -m src.main --no-collect --platform both   # suggests 3 topics, you pick 1-3
     python -m src.main --collect                      # first look for new cases (saved as drafts)
     python -m src.main --brief outputs/<run>/brief.md # publish an already approved brief
+    python -m src.main --no-images                    # skip rendering the PNGs
+    python -m src.main --no-iterate                   # stop after the first ready posts (no feedback round)
 """
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from functools import partial
+from typing import Callable
 from pathlib import Path
 
-from . import hype_check
+from . import change_summary, fact_check, hype_check, image_renderer
 from .content_pipeline import (
     FAILED_STATUS,
     PLATFORMS,
     READY_STATUS,
     TEMPLATES,
     Generator,
+    MissingPlaybookError,
     approve_brief,
     banned_in_brief,
     brief_is_approved,
     create_brief,
     load_approved_items,
     mark_post,
+    PILLARS,
+    canonical_pillar,
+    pillar_history,
     platforms_for,
+    preferred_pillars,
     publish_post,
+    require_playbook,
+    revise_post,
     run_case_collector,
     save_brief,
     save_post,
+    story_items,
     suggest_topics,
     topic_title,
     version_label,
@@ -40,6 +53,14 @@ from .content_pipeline import (
 from .knowledge_base import KnowledgeBase
 from .llm_integration import generate_text
 from .prompt_templates import MissingDisclaimerError, brand_disclaimer
+
+
+def pillar_choice(value: str) -> str:
+    """argparse type for --pillar: any case, e.g. "price it" -> "Price it"."""
+    pillar = canonical_pillar(value)
+    if not pillar:
+        raise argparse.ArgumentTypeError(f"unknown pillar {value!r}; choose from {', '.join(PILLARS)}")
+    return pillar
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,8 +75,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--collect", action=argparse.BooleanOptionalAction, default=False,
                         help="run the case collector first (new cases stay drafts); default: --no-collect")
     parser.add_argument("--brief", type=Path, help="skip MONITOR/BRIEF and publish this approved brief")
+    parser.add_argument("--images", action=argparse.BooleanOptionalAction, default=True,
+                        help="render PNGs for ready posts (default); --no-images to skip")
+    parser.add_argument("--fact-check", action=argparse.BooleanOptionalAction, default=True,
+                        help="AI-assisted fact check of ready posts, one extra LLM call each (default); "
+                             "--no-fact-check to skip")
+    parser.add_argument("--iterate", action=argparse.BooleanOptionalAction, default=True,
+                        help="after the posts are ready, ask [f]eedback / [d]one (default); --no-iterate to skip")
+    parser.add_argument("--pillar", type=pillar_choice, metavar="NAME",
+                        help=f"use this pillar for every suggested topic of this run: {', '.join(PILLARS)} "
+                             "(default: prefer the least-used pillars in outputs/*/brief.md)")
+    parser.add_argument("--kb", type=Path, default=Path("knowledge_base"),
+                        help="knowledge base folder (default: knowledge_base)")
     parser.add_argument("--provider", default="openai", choices=("openai", "anthropic"), help="LLM provider")
-    parser.add_argument("--model", default="gpt-4o-mini", help="LLM model name")
+    parser.add_argument("--model", default="gpt-4o-mini",
+                        help="LLM model for every step; PUBLISH_MODEL in .env overrides it for PUBLISH only")
     return parser
 
 
@@ -74,6 +108,11 @@ def show_topics(topics: list[dict]) -> None:
         print(f"\n[{number}] {topic['title']}")
         print(f"    Angle:    {topic['angle']}")
         print(f"    Fact:     {topic['key_fact']}  ({topic['source']})")
+        print(f"    Tip:      {topic.get('pillar', 'not stated')} — {topic.get('tip', 'not stated')}  (playbook)")
+        if topic.get("original_pillar"):
+            print(f"    (pillar changed for variety, was: {topic['original_pillar']})")
+        if topic.get("pillar_note"):
+            print(f"    NOTE: {topic['pillar_note']}")
         print(f"    Template: {topic['template']}")
         if topic.get("original_title"):
             print(f"    (title rewritten, was: {topic['original_title']})")
@@ -81,9 +120,21 @@ def show_topics(topics: list[dict]) -> None:
             print(f"    WARNING: {topic['warning']}")
 
 
-def pick_topics(kb: KnowledgeBase, generate: Generator) -> list[dict]:
-    """Suggest topics and let the user pick 1-3 of them."""
-    topics = suggest_topics(kb, generate)
+def show_rotation(history: dict[str, int], pillar: str | None) -> None:
+    used = ", ".join(f"{p} {n}" for p, n in history.items())
+    if pillar:
+        print(f"Pillar for this run: {pillar} (--pillar). Posts so far: {used}")
+    elif len(set(history.values())) > 1:
+        print(f"Pillar history (approved briefs): {used}. Preferring the least used: "
+              + ", ".join(preferred_pillars(history, 3)))
+
+
+def pick_topics(kb: KnowledgeBase, generate: Generator, pillar: str | None = None,
+                history: dict[str, int] | None = None) -> list[dict]:
+    """Suggest topics (least-used pillars first, or the --pillar one) and let the user pick 1-3 of them."""
+    history = pillar_history() if history is None else history
+    show_rotation(history, pillar)
+    topics = suggest_topics(kb, generate, history=history, pillar=pillar)
     if not topics:
         print("No topics could be suggested from the approved knowledge base.")
         return []
@@ -139,10 +190,10 @@ def review_brief(
 # ------------------------------------------------------------ PUBLISH + HYPE CHECK
 
 
-def first_free_attempt(run_dir: Path, platform: str) -> int:
+def first_free_attempt(run_dir: Path, platform: str, round_no: int = 1) -> int:
     """First attempt number whose file does not exist yet (files are never overwritten)."""
     attempt = 0
-    while (run_dir / f"{platform}_{version_label(attempt)}.md").exists():
+    while (run_dir / f"{platform}_{version_label(attempt, round_no)}.md").exists():
         attempt += 1
     return attempt
 
@@ -154,6 +205,8 @@ class HypeReport:
         self.path = path
         self.sections: list[tuple[str, list, str]] = []
         self.final: dict[str, bool] = {}  # platform -> ready?
+        self.outcomes: dict[str, str] = {}  # platform -> one-line outcome for the summary
+        self.fact_checks: list[fact_check.FactCheck] = []
 
     def add(self, name: str, results: list, note: str = "") -> None:
         self.sections.append((name, results, note))
@@ -165,7 +218,67 @@ class HypeReport:
 
     def write(self) -> None:
         overall = all(self.final.values()) if self.final else None
-        self.path.write_text(hype_check.render_report(self.sections, overall), encoding="utf-8")
+        text = hype_check.render_report(self.sections, overall)
+        if self.fact_checks:
+            text += "\n" + fact_check.render_section(self.fact_checks)
+        self.path.write_text(text, encoding="utf-8")
+
+
+def length_problem(results: list) -> str:
+    """Details of a failed word-count check, or ''."""
+    failed = next((r for r in results if r.check.startswith("Word count") and not r.passed), None)
+    return failed.details if failed else ""
+
+
+_CASE_FIELD = re.compile(r"^\s*-\s+\*\*(.+?):\*\*\s*(.+)$")
+_CASE_SUB = re.compile(r"^\s{2,}-\s+(.+)$")
+_SKIP_FIELDS = ("who was involved", "still has a day job", "what was difficult or did not work")
+
+
+def case_details(brief_text: str, kb: KnowledgeBase, post_text: str = "") -> list[str]:
+    """Fact lines from the case the post is about (the brief's source, or the person a revised
+    post switched to): '- **Field:** value' and its sub-bullets."""
+    details = []
+    lines = [line for item in story_items(brief_text, load_approved_items(kb), post_text)
+             for line in item["text"].splitlines()]
+    for line in lines:
+        if field := _CASE_FIELD.match(line):
+            name, value = field.group(1).strip(), field.group(2).strip()
+            if name.lower() not in _SKIP_FIELDS and value.lower() != "not stated":
+                details.append(f"{name}: {value}")
+        elif sub := _CASE_SUB.match(line):
+            details.append(sub.group(1).strip())
+    return details
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9$,%]+", text.lower()) if len(w) > 3}
+
+
+def length_fix_instruction(post_text: str, brief_text: str, kb: KnowledgeBase, rules: hype_check.Rules) -> str:
+    """A concrete fix for a LinkedIn post that is too short or too long, or '' if the length is fine.
+    Too short: add ONE 2-sentence paragraph, using a case detail that is not in the post yet."""
+    count = len(hype_check.words(hype_check.remove_disclaimer(hype_check.strip_status(post_text), rules.disclaimer)))
+    low, high = hype_check.LINKEDIN_WORDS
+    if count > high:
+        return (f"- LENGTH: the post has {count} words; the maximum is {high}. Remove the second sentence of "
+                "one numbered point. Change nothing else.")
+    if count >= low:
+        return ""
+    used = _content_words(post_text)
+    unused = [d for d in case_details(brief_text, kb, post_text) if len(_content_words(d) & used) < 0.6 * len(_content_words(d) or {1})]
+    lines = [f"- LENGTH: the post has {count} words; it needs at least {low}. Do NOT shorten or remove anything.",
+             "  Add ONE new paragraph of exactly 2 sentences (10 to 16 words each) right before the question.",
+             "  Keep every other paragraph exactly as it is, except where another check above requires a change."]
+    if unused:
+        lines.append("  Build the new paragraph on one of these details from the case file (keep its numbers as written):")
+        lines += [f"    - {d}" for d in unused[:3]]
+    return "\n".join(lines)
+
+
+def publish_model(cli_model: str) -> str:
+    """PUBLISH_MODEL from .env (or the environment) for the publish step; else the --model value."""
+    return os.getenv("PUBLISH_MODEL", "").strip() or cli_model
 
 
 def publish_platform(
@@ -175,15 +288,24 @@ def publish_platform(
     generate: Generator,
     rules: hype_check.Rules,
     report: HypeReport,
+    round_no: int = 1,
+    write: Callable[[str, str], str] | None = None,
 ) -> Path | None:
     """PUBLISH one platform, hype-check it, retry once automatically, then ask.
-    Returns the path marked `status: ready`, or None."""
+    Returns the path marked `status: ready`, or None.
+
+    `write(fix_instructions, previous_draft)` makes the text: `publish_post` by default,
+    `revise_post` in an ITERATE round (`round_no` 2, 3...: files v2, v2b...)."""
+    if write is None:
+        def write(fixes: str, previous: str) -> str:
+            return publish_post(brief_path, kb, platform, generate, fix_instructions=fixes, previous_draft=previous)
     run_dir = brief_path.parent
-    attempt = first_free_attempt(run_dir, platform)
-    text = publish_post(brief_path, kb, platform, generate)
+    report.outcomes.pop(platform, None)  # a new round: the previous round's outcome no longer applies
+    attempt = first_free_attempt(run_dir, platform, round_no)
+    text = write("", "")
     auto_retry_done = False
     while True:
-        path = save_post(text, run_dir, platform, attempt)
+        path = save_post(text, run_dir, platform, attempt, round_no)
         results = hype_check.check_post(text, platform, rules)
         report.add(path.name, results)
         print(hype_check.summary(path.name, results))
@@ -191,14 +313,25 @@ def publish_platform(
             mark_post(path, READY_STATUS)
             report.final[platform] = True
             report.note(path.name, "Status: ready (passed the hype check).")
+            report.outcomes[platform] = f"READY ({path.name})"
             print(f"Ready: {path}")
             return path
         mark_post(path, FAILED_STATUS)
         fixes = hype_check.fix_instructions(results)
+        if platform == "linkedin" and length_problem(results):
+            fixes += "\n" + length_fix_instruction(text, brief_path.read_text(encoding="utf-8"), kb, rules)
         if not auto_retry_done:
             auto_retry_done = True
             print("Regenerating once with the failed checks as fix instructions...")
         else:
+            if length := length_problem(results):
+                model = os.getenv("PUBLISH_MODEL", "").strip()
+                hint = (f"This was with PUBLISH_MODEL={model}." if model
+                        else "Try a stronger model for publishing: set PUBLISH_MODEL in .env.")
+                message = f"LENGTH STILL FAILS after the automatic retry: {length}. {hint}"
+                print(message)
+                report.note(path.name, message)
+                report.outcomes[platform] = f"NOT READY ({path.name}): {message}"
             print(f"\n{hype_check.render_section(path.name, results)}")
             choice = ""
             while choice not in ("a", "r", "q"):
@@ -207,19 +340,76 @@ def publish_platform(
                 mark_post(path, READY_STATUS)
                 report.final[platform] = True
                 report.note(path.name, "Status: ready (FAILED checks, accepted anyway by a human).")
+                report.outcomes[platform] = f"READY, accepted with failed checks ({path.name})"
                 print(f"Accepted anyway, marked ready: {path}")
                 return path
             if choice == "q":
                 report.final[platform] = False
                 report.write()
+                report.outcomes.setdefault(platform, f"NOT READY ({path.name}): "
+                                           + "; ".join(r.check for r in hype_check.failed_checks(results)))
                 print(f"Not ready: {path}")
                 return None
         attempt += 1
-        text = publish_post(brief_path, kb, platform, generate, fix_instructions=fixes, previous_draft=text)
+        text = write(fixes, text)
 
 
-def publish_and_check(brief_path: Path, kb: KnowledgeBase, platform: str, generate: Generator) -> list[Path]:
-    """PUBLISH + HYPE CHECK for each platform of the brief's run folder."""
+def render_images(ready_posts: list[Path], rules: hype_check.Rules) -> list[Path]:
+    """IMAGES for posts marked `status: ready`. A layout or colour error is reported, not fatal:
+    the post stays ready, only its images are missing."""
+    images: list[Path] = []
+    for post in ready_posts:
+        try:
+            paths = image_renderer.render_post(post, rules)
+        except (image_renderer.TextDoesNotFitError, image_renderer.PostNotReadyError, ValueError) as err:
+            print(f"No images for {post.name}: {err}")
+            continue
+        print(f"\n--- IMAGES: {post.name} ---")
+        for path in paths:
+            print(path)
+        if post.name.startswith("instagram"):
+            print(paths[0].parent / "visual_notes.md")
+        images += paths
+    return images
+
+
+def check_facts(path: Path, platform: str, brief_path: Path, kb: KnowledgeBase, generate: Generator,
+                rules: hype_check.Rules, report: HypeReport) -> fact_check.FactCheck:
+    """FACT CHECK one ready post; the result goes into hype_report.md and the platform's outcome."""
+    check = fact_check.run_fact_check(path.name, path.read_text(encoding="utf-8"),
+                                      brief_path.read_text(encoding="utf-8"), kb, generate, rules.disclaimer)
+    report.fact_checks.append(check)
+    report.write()
+    print(check.summary)
+    if check.flagged or not check.checked:
+        report.outcomes[platform] += f"; {check.summary.split(': ', 1)[1]}"
+    return check
+
+
+def print_summary(report: HypeReport, platforms: list[str]) -> None:
+    print("\n--- SUMMARY ---")
+    for name in platforms:
+        if name in report.outcomes:
+            print(f"{name}: {report.outcomes[name]}")
+    print(f"Hype report: {report.path}")
+
+
+def publish_and_check(
+    brief_path: Path,
+    kb: KnowledgeBase,
+    platform: str,
+    generate: Generator,
+    images: bool = True,
+    fact_check_posts: bool = False,
+    check_generate: Generator | None = None,
+    iterate_posts: bool = False,
+) -> list[Path]:
+    """PUBLISH + HYPE CHECK (+ FACT CHECK of ready posts, + IMAGES) for each platform of the run folder,
+    then (with `iterate_posts`) ITERATE on human feedback until [d]one.
+
+    `generate` writes the posts (PUBLISH_MODEL); `check_generate` runs the fact check (default: `generate`).
+    The fact check only adds flags to hype_report.md: it never changes a post's status.
+    Returns the ready posts of the last round (one per platform at most)."""
     if not brief_is_approved(brief_path):
         print(f"Brief is not approved, nothing published: {brief_path}")
         return []
@@ -230,32 +420,159 @@ def publish_and_check(brief_path: Path, kb: KnowledgeBase, platform: str, genera
         print(f"\n--- PUBLISH: {name} ---")
         if path := publish_platform(brief_path, kb, name, generate, rules, report):
             ready.append(path)
-    print(f"\nHype report: {report.path}")
+            if fact_check_posts:
+                check_facts(path, name, brief_path, kb, check_generate or generate, rules, report)
+    print_summary(report, list(platforms_for(platform)))
+    if images and ready:
+        render_images(ready, rules)
+    if iterate_posts and ready:
+        ready = iterate(brief_path, kb, ready, generate, rules, report, images=images,
+                        fact_check_posts=fact_check_posts, check_generate=check_generate)
     return ready
+
+
+# ------------------------------------------------------------------------ ITERATE
+
+
+def platform_of(path: Path) -> str:
+    return path.name.split("_", 1)[0]
+
+
+def next_round(run_dir: Path) -> int:
+    """The first feedback round number (2, 3...) with no posts, feedback or change summary yet."""
+    round_no = 2
+    while (any(run_dir.glob(f"*_v{round_no}.md")) or any(run_dir.glob(f"*_v{round_no}[b-z].md"))
+           or (run_dir / f"feedback_v{round_no - 1}.md").exists()):
+        round_no += 1
+    return round_no
+
+
+def ask_feedback() -> str | None:
+    """[f]eedback / [d]one. Returns the feedback text, or None when done (also at end of input)."""
+    try:
+        while True:
+            choice = input("\n[f]eedback / [d]one: ").strip().lower()
+            if choice == "d":
+                return None
+            if choice == "f":
+                text = input("Your feedback (one line, e.g. \"less formal, stronger slide 1 headline\"): ").strip()
+                if text:
+                    return text
+                print("Empty feedback: nothing to revise.")
+    except EOFError:
+        return None
+
+
+def save_feedback(run_dir: Path, round_from: int, feedback: str, posts: list[Path]) -> Path:
+    """feedback_v<N>.md: the human feedback on round N's ready posts. Never overwrites."""
+    path = run_dir / f"feedback_v{round_from}.md"
+    if path.exists():
+        raise FileExistsError(f"Refusing to overwrite {path}")
+    lines = [f"# Feedback on v{round_from}", "", f"Posts: {', '.join(p.name for p in posts)}", "",
+             "## Feedback", "", feedback.strip(), ""]
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def revise_round(brief_path: Path, kb: KnowledgeBase, current: dict[str, Path], feedback: str, round_no: int,
+                 generate: Generator, rules: hype_check.Rules, report: HypeReport, fact_check_posts: bool,
+                 check_generate: Generator | None) -> list[change_summary.Revision]:
+    """One ITERATE round: revise every current ready post with the same checks as PUBLISH."""
+    old_facts = {c.post: c for c in report.fact_checks}
+    revisions = []
+    for platform, base in current.items():
+        print(f"\n--- REVISE: {platform} ({base.name} -> v{round_no}) ---")
+        base_text = base.read_text(encoding="utf-8")
+
+        def write(fixes: str, previous: str, platform: str = platform, base_text: str = base_text) -> str:
+            return revise_post(base_text, feedback, brief_path, kb, platform, generate,
+                               fix_instructions=fixes, previous_draft=previous)
+
+        before = len(report.sections)
+        path = publish_platform(brief_path, kb, platform, generate, rules, report, round_no=round_no, write=write)
+        new_name, new_results, _ = report.sections[-1] if len(report.sections) > before else (None, [], "")
+        if path is None:
+            report.outcomes[platform] = report.outcomes.get(platform, "NOT READY") + f"; {base.name} stays the ready version"
+        new_fact = None
+        if path and fact_check_posts:
+            new_fact = check_facts(path, platform, brief_path, kb, check_generate or generate, rules, report)
+        revisions.append(change_summary.Revision(
+            platform=platform, old_path=base, old_results=hype_check.check_post(base_text, platform, rules),
+            old_fact=old_facts.get(base.name), new_path=brief_path.parent / new_name if new_name else None,
+            new_results=new_results, new_fact=new_fact, ready=path is not None))
+    return revisions
+
+
+def iterate(
+    brief_path: Path,
+    kb: KnowledgeBase,
+    ready: list[Path],
+    generate: Generator,
+    rules: hype_check.Rules,
+    report: HypeReport,
+    images: bool = True,
+    fact_check_posts: bool = False,
+    check_generate: Generator | None = None,
+) -> list[Path]:
+    """ITERATE: ask [f]eedback / [d]one after the posts are ready. Each round saves feedback_vN.md,
+    revises every ready post into v(N+1) (hype check + one retry + fact check, never overwriting),
+    renders slides_v(N+1)/ and linkedin_cover_v(N+1).png, and writes changes_vN_to_v(N+1).md.
+    A revision that does not pass is not marked ready; the previous ready version stays current."""
+    run_dir = brief_path.parent
+    current = {platform_of(p): p for p in ready}
+    while feedback := ask_feedback():
+        round_no = next_round(run_dir)
+        saved = save_feedback(run_dir, round_no - 1, feedback, list(current.values()))
+        print(f"Feedback saved: {saved}")
+        revisions = revise_round(brief_path, kb, current, feedback, round_no, generate, rules, report,
+                                 fact_check_posts, check_generate)
+        print_summary(report, [r.platform for r in revisions])
+        new_ready = [r.new_path for r in revisions if r.ready and r.new_path]
+        if images and new_ready:
+            render_images(new_ready, rules)
+        changes = run_dir / f"changes_v{round_no - 1}_to_v{round_no}.md"
+        changes.write_text(change_summary.render_changes(round_no - 1, round_no, feedback, revisions,
+                                                         rules.disclaimer), encoding="utf-8")
+        print(f"Change summary: {changes}")
+        current.update({platform_of(p): p for p in new_ready})
+    print("Done: " + ", ".join(str(p) for p in current.values()))
+    return list(current.values())
 
 
 def main(argv: list[str] | None = None) -> None:
     """MONITOR (optional collect + topic suggestions) -> BRIEF with approval -> PUBLISH + HYPE CHECK."""
     args = build_parser().parse_args(argv)
     generate = partial(generate_text, provider=args.provider, model=args.model)
-    kb = KnowledgeBase()
-    try:
-        brand_disclaimer(load_approved_items(kb))  # stop before any LLM call if it is missing
-    except MissingDisclaimerError as err:
+    publish_generate = partial(generate_text, provider=args.provider, model=publish_model(args.model))
+    check_generate = partial(generate_text, provider=args.provider, model=args.model, temperature=0)
+    if publish_model(args.model) != args.model:
+        print(f"Publish model: {publish_model(args.model)} (PUBLISH_MODEL); other steps: {args.model}")
+    kb = KnowledgeBase(args.kb)
+    try:  # stop before any LLM call if the disclaimer or the approved playbook is missing
+        items = load_approved_items(kb)
+        brand_disclaimer(items)
+        require_playbook(items)
+    except (MissingDisclaimerError, MissingPlaybookError) as err:
         raise SystemExit(f"Error: {err}") from None
     if args.brief:
-        publish_and_check(args.brief, kb, args.platform, generate)
+        publish_and_check(args.brief, kb, args.platform, publish_generate, images=args.images,
+                          fact_check_posts=args.fact_check, check_generate=check_generate,
+                          iterate_posts=args.iterate)
         return
     if args.collect:
         run_case_collector()
         print("New cases are drafts: approve them before they are used.")
-    topics: list[str | dict] = [args.topic] if args.topic else list(pick_topics(kb, generate))
+    if args.topic and args.pillar:
+        print("Note: --pillar applies to suggested topics; with --topic the pillar is chosen for the topic.")
+    topics: list[str | dict] = [args.topic] if args.topic else list(pick_topics(kb, generate, args.pillar))
     for topic in topics:
         template = args.template or (topic.get("template") if isinstance(topic, dict) else None) or "claim_vs_reality"
         brief_path = review_brief(topic, kb, template, args.platform, generate)
         if not brief_path:
             break
-        publish_and_check(brief_path, kb, args.platform, generate)
+        publish_and_check(brief_path, kb, args.platform, publish_generate, images=args.images,
+                          fact_check_posts=args.fact_check, check_generate=check_generate,
+                          iterate_posts=args.iterate)
 
 
 if __name__ == "__main__":
