@@ -5,6 +5,7 @@ Run with:
 """
 
 from datetime import datetime
+import difflib
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -15,21 +16,21 @@ import gradio as gr
 from src.content_pipeline import (
     PLATFORMS,
     TEMPLATES,
-    all_banned_phrases,
     approve_brief,
     brief_field,
     create_brief,
-    find_banned,
-    format_kb_for_llm,
     load_approved_items,
     platforms_for,
     publish_post,
     revise_post,
     save_brief,
+    mark_post,
+    READY_STATUS,
 )
+from src.hype_check import check_post, load_rules, passed, render_report
+from src.image_renderer import render_post
 from src.knowledge_base import KnowledgeBase
 from src.llm_integration import generate_text
-from src.prompt_templates import brand_disclaimer
 
 
 KB = KnowledgeBase()
@@ -300,27 +301,6 @@ def source_summary() -> str:
         return f"Unable to load knowledge-base sources: `{exc}`"
 
 
-def validate_content(text: str) -> str:
-    """Run lightweight trust and format checks on generated content."""
-    try:
-        items = load_approved_items(KB)
-        source_text = format_kb_for_llm(items)
-        banned = find_banned(text, all_banned_phrases(items))
-        disclaimer = brand_disclaimer(items)
-        numbers_ok = all(number in source_text for number in re.findall(r"\d[\d,.]*\d|\d", text))
-        checks = [
-            f"{'✅' if not banned else '⚠️'} Banned-phrase check",
-            f"{'✅' if disclaimer in text else '⚠️'} Required disclaimer",
-            f"{'✅' if numbers_ok else '⚠️'} Numbers appear in approved sources",
-        ]
-        if banned:
-            checks[0] += f" — found: {', '.join(banned)}"
-        score = sum(check.startswith("✅") for check in checks)
-        return f"### Quality score: {score}/3\n\n" + "\n\n".join(checks)
-    except Exception as exc:
-        return f"### Content checks\n\nUnable to validate: `{exc}`"
-
-
 def save_generated(text: str, brief_path: str, platform: str, label: str) -> str:
     """Save a generated draft beside its approved brief for download."""
     folder = Path(brief_path).parent
@@ -328,6 +308,41 @@ def save_generated(text: str, brief_path: str, platform: str, label: str) -> str
     path = folder / f"{platform}_{label}_{stamp}.md"
     path.write_text(text, encoding="utf-8")
     return str(path)
+
+
+def run_hype_check_and_images(text: str, brief: str, path: str, platform: str) -> tuple[str, list[str]]:
+    """Run the real rule-based hype check and render images only for ready posts."""
+    post_path = Path(path)
+    rules = load_rules(KB, brief)
+    results = check_post(text, platform, rules)
+    report = render_report([(post_path.name, results)])
+    report_path = post_path.with_name(f"{post_path.stem}_hype_report.md")
+    report_path.write_text(report, encoding="utf-8")
+    if not passed(results):
+        return report, []
+    mark_post(post_path, READY_STATUS)
+    return report, [str(image) for image in render_post(post_path, rules)]
+
+
+def comparison_view(history: dict) -> str:
+    """Render a compact v1/v2 diff for the latest revision."""
+    if not history or not any(len(items) > 1 for items in history.values()):
+        return "No revision comparison yet. Generate content, then request a revision."
+    blocks = ["### Draft comparison"]
+    for platform, versions in history.items():
+        if len(versions) < 2:
+            continue
+        diff = "\n".join(
+            difflib.unified_diff(
+                versions[-2].splitlines(),
+                versions[-1].splitlines(),
+                fromfile=f"{platform} v1",
+                tofile=f"{platform} v2",
+                lineterm="",
+            )
+        )
+        blocks.append(f"#### {platform.title()}\n```diff\n{diff or 'No text changes'}\n```")
+    return "\n\n".join(blocks)
 
 
 def brief_rationale(brief: str) -> str:
@@ -490,7 +505,9 @@ def approve_draft(brief: str, path: str):
         raise gr.Error("Create a brief before approving it.")
 
     try:
-        approved_path = approve_brief(Path(path))
+        approved_path = Path(path)
+        approved_path.write_text(brief.strip() + "\n", encoding="utf-8")
+        approved_path = approve_brief(approved_path)
         approved = approved_path.read_text(encoding="utf-8")
         return approved, str(approved_path), "✅ Brief approved. You can now generate the post.", brief_rationale(approved)
     except Exception as exc:
@@ -505,6 +522,10 @@ def generate_posts(brief: str, path: str, platform: str, model: str):
     try:
         downloads = []
         drafts = {}
+        paths = {}
+        history = {}
+        reports = []
+        images = {"linkedin": [], "instagram": []}
         generator = _generator(model)
         for selected_platform in platforms_for(platform):
             post = publish_post(
@@ -514,20 +535,30 @@ def generate_posts(brief: str, path: str, platform: str, model: str):
                 generate=generator,
             )
             drafts[selected_platform] = post
-            downloads.append(save_generated(post, path, selected_platform, "draft"))
+            output_path = save_generated(post, path, selected_platform, "v1")
+            paths[selected_platform] = output_path
+            downloads.append(output_path)
+            report, rendered = run_hype_check_and_images(post, brief, output_path, selected_platform)
+            reports.append(report)
+            images[selected_platform] = rendered
+            history[selected_platform] = [post]
         linkedin = drafts.get("linkedin", "")
         instagram = drafts.get("instagram", "")
+        combined = "\n\n".join(drafts.values())
         return (
             linkedin,
             instagram,
             linkedin_preview(linkedin),
             instagram_preview(instagram),
-            content_metrics("\n\n".join(drafts.values())),
-            citation_summary(brief, "\n\n".join(drafts.values())),
+            content_metrics(combined),
+            citation_summary(brief, combined),
             "Content generated successfully.",
             downloads,
-            validate_content("\n\n".join(drafts.values())),
-            drafts,
+            "\n\n---\n\n".join(reports),
+            images["linkedin"][0] if images["linkedin"] else None,
+            images["instagram"],
+            comparison_view(history),
+            {"current": drafts, "paths": paths, "history": history},
         )
     except Exception as exc:
         raise gr.Error(str(exc)) from exc
@@ -537,17 +568,23 @@ def revise_content(feedback: str, path: str, platform: str, model: str, drafts: 
     """Revise the latest generated content using human feedback."""
     if not feedback.strip():
         raise gr.Error("Add feedback before requesting a revision.")
-    if not path.strip() or not drafts:
+    state = drafts or {}
+    current = state.get("current", {})
+    if not path.strip() or not current:
         raise gr.Error("Generate content before requesting a revision.")
 
     try:
         downloads = []
-        updated = dict(drafts)
+        updated = dict(current)
+        paths = dict(state.get("paths", {}))
+        history = {key: list(value) for key, value in state.get("history", {}).items()}
+        reports = []
+        images = {"linkedin": [], "instagram": []}
         generator = _generator(model)
-        selected = [item for item in platforms_for(platform) if item in drafts]
+        selected = [item for item in platforms_for(platform) if item in current]
         for selected_platform in selected:
             revised = revise_post(
-                drafts[selected_platform],
+                current[selected_platform],
                 feedback,
                 Path(path),
                 KB,
@@ -555,21 +592,31 @@ def revise_content(feedback: str, path: str, platform: str, model: str, drafts: 
                 generate=generator,
             )
             updated[selected_platform] = revised
-            downloads.append(save_generated(revised, path, selected_platform, "revision"))
+            version = len(history.get(selected_platform, [current[selected_platform]])) + 1
+            output_path = save_generated(revised, path, selected_platform, f"v{version}")
+            paths[selected_platform] = output_path
+            downloads.append(output_path)
+            report, rendered = run_hype_check_and_images(revised, Path(path).read_text(encoding="utf-8"), output_path, selected_platform)
+            reports.append(report)
+            images[selected_platform] = rendered
+            history.setdefault(selected_platform, []).append(revised)
         linkedin = updated.get("linkedin", "")
         instagram = updated.get("instagram", "")
-        approved_brief = Path(path).read_text(encoding="utf-8")
+        combined = "\n\n".join(updated.values())
         return (
             linkedin,
             instagram,
             linkedin_preview(linkedin),
             instagram_preview(instagram),
-            content_metrics("\n\n".join(updated.values())),
-            citation_summary(approved_brief, "\n\n".join(updated.values())),
+            content_metrics(combined),
+            citation_summary(Path(path).read_text(encoding="utf-8"), combined),
             "Revision generated successfully.",
             downloads,
-            validate_content("\n\n".join(updated.values())),
-            updated,
+            "\n\n---\n\n".join(reports),
+            images["linkedin"][0] if images["linkedin"] else None,
+            images["instagram"],
+            comparison_view(history),
+            {"current": updated, "paths": paths, "history": history},
         )
     except Exception as exc:
         raise gr.Error(str(exc)) from exc
@@ -585,95 +632,88 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS) as demo:
             "</div>"
         )
 
-        with gr.Column(elem_classes="section-card"):
-            gr.Markdown("## 01 · Shape the idea", elem_classes="section-heading")
-            topic = gr.Textbox(
-                label="What do you want to say?",
-                placeholder="Example: What HR professionals can package from their experience",
-                lines=3,
-            )
-            gr.Examples(
-                examples=[
-                    ["How HR professionals can turn repeated workplace questions into a useful product"],
-                    ["What a slow first sale teaches us about creating a simple digital product"],
-                ],
-                inputs=topic,
-                label="Try a demo idea",
-                elem_id="demo-examples",
-            )
-            with gr.Accordion("Brand voice settings", open=False):
-                with gr.Row():
-                    tone = gr.Textbox(value="Warm, practical, honest", label="Tone")
-                    audience = gr.Textbox(value="HR professionals", label="Audience")
-                    goal = gr.Textbox(value="Build trust and spark action", label="Content goal")
-            with gr.Row():
-                platform = gr.Dropdown(
-                    choices=list(PLATFORMS),
-                    value="linkedin",
-                    label="Platform",
-                )
-                template = gr.Dropdown(
-                    choices=list(TEMPLATES),
-                    value="trade_off_card",
-                    label="Content template",
-                )
-                model = gr.Textbox(value="gpt-4o-mini", label="LLM model")
-            create_button = gr.Button("Create draft brief", elem_classes="primary-button")
-            sources = gr.Markdown(source_summary())
-            refresh_sources = gr.Button("Refresh approved sources", elem_classes="secondary-button")
-
-        with gr.Column(elem_classes="section-card"):
-            gr.Markdown("## 02 · Review before publishing", elem_classes="section-heading")
-            gr.Markdown(
-                "The brief is grounded in the knowledge base first. Review it carefully before generating a post.",
-                elem_classes="workflow-note",
-            )
-            brief_path = gr.Textbox(visible=False)
-            brief = gr.Markdown(elem_classes="output-panel")
-            rationale = gr.Markdown(elem_classes="workflow-note")
-            with gr.Row():
-                approve_button = gr.Button("Approve brief", elem_classes="secondary-button")
-                generate_button = gr.Button("Generate content", elem_classes="primary-button")
-
-        status = gr.Markdown("Ready when you are.", elem_id="status-panel")
-
-        with gr.Column(elem_classes="section-card"):
-            gr.Markdown("## 03 · Your content", elem_classes="section-heading")
-            with gr.Tabs():
-                with gr.Tab("LinkedIn"):
-                    linkedin_output = gr.Textbox(
-                        label="Copyable LinkedIn draft",
-                        lines=12,
-                        show_copy_button=True,
+        with gr.Tabs():
+            with gr.Tab("Brief"):
+                with gr.Column(elem_classes="section-card"):
+                    gr.Markdown("## 01 · Shape the idea", elem_classes="section-heading")
+                    topic = gr.Textbox(
+                        label="What do you want to say?",
+                        placeholder="Example: What HR professionals can package from their experience",
+                        lines=3,
                     )
-                    linkedin_visual = gr.HTML()
-                with gr.Tab("Instagram"):
-                    instagram_output = gr.Textbox(
-                        label="Copyable Instagram draft",
-                        lines=12,
-                        show_copy_button=True,
+                    gr.Examples(
+                        examples=[
+                            ["How HR professionals can turn repeated workplace questions into a useful product"],
+                            ["What a slow first sale teaches us about creating a simple digital product"],
+                        ],
+                        inputs=topic,
+                        label="Try a demo idea",
+                        elem_id="demo-examples",
                     )
-                    instagram_visual = gr.HTML()
-            with gr.Row():
-                metrics = gr.Markdown(elem_classes="workflow-note")
-                citations = gr.Markdown(elem_classes="workflow-note")
-            downloads = gr.File(label="Download generated files", file_count="multiple")
-            validation = gr.Markdown(elem_classes="workflow-note")
-            feedback = gr.Textbox(
-                label="Revision feedback",
-                placeholder="Example: Make the hook more direct and shorten the final paragraph.",
-                lines=3,
-            )
-            with gr.Row():
-                revise_button = gr.Button("Generate revision", elem_classes="secondary-button")
-                regenerate_button = gr.Button("Regenerate", elem_classes="secondary-button")
-                export_button = gr.Button("Export PDF", elem_classes="primary-button")
-            pdf_download = gr.File(label="PDF export", visible=False)
+                    with gr.Accordion("Brand voice settings", open=False):
+                        with gr.Row():
+                            tone = gr.Textbox(value="Warm, practical, honest", label="Tone")
+                            audience = gr.Textbox(value="HR professionals", label="Audience")
+                            goal = gr.Textbox(value="Build trust and spark action", label="Content goal")
+                    with gr.Row():
+                        platform = gr.Dropdown(choices=list(PLATFORMS), value="linkedin", label="Platform")
+                        template = gr.Dropdown(choices=list(TEMPLATES), value="trade_off_card", label="Content template")
+                        model = gr.Textbox(value="gpt-4o-mini", label="LLM model")
+                    create_button = gr.Button("Create draft brief", elem_classes="primary-button")
+                    sources = gr.Markdown(source_summary())
+                    refresh_sources = gr.Button("Refresh approved sources", elem_classes="secondary-button")
+
+                with gr.Column(elem_classes="section-card"):
+                    gr.Markdown("## 02 · Review before publishing", elem_classes="section-heading")
+                    gr.Markdown(
+                        "The brief is grounded in the knowledge base first. Edit it carefully before approving it.",
+                        elem_classes="workflow-note",
+                    )
+                    brief_path = gr.Textbox(visible=False)
+                    brief = gr.Textbox(label="Editable brief", lines=18, show_copy_button=True)
+                    rationale = gr.Markdown(elem_classes="workflow-note")
+                    approve_button = gr.Button("Approve brief", elem_classes="secondary-button")
+
+            with gr.Tab("Post"):
+                status = gr.Markdown("Ready when you are.", elem_id="status-panel")
+                with gr.Column(elem_classes="section-card"):
+                    gr.Markdown("## 03 · Your content", elem_classes="section-heading")
+                    with gr.Row():
+                        with gr.Column():
+                            gr.Markdown("### LinkedIn", elem_classes="section-heading")
+                            linkedin_output = gr.Textbox(label="Copyable LinkedIn draft", lines=12, show_copy_button=True)
+                            linkedin_visual = gr.HTML(label="LinkedIn preview")
+                            linkedin_image = gr.Image(label="LinkedIn cover", type="filepath")
+                        with gr.Column():
+                            gr.Markdown("### Instagram", elem_classes="section-heading")
+                            instagram_output = gr.Textbox(label="Copyable Instagram draft", lines=12, show_copy_button=True)
+                            instagram_visual = gr.HTML(label="Instagram preview")
+                            instagram_images = gr.Gallery(label="Rendered 7-slide gallery", columns=4, height="auto")
+                    with gr.Row():
+                        metrics = gr.Markdown(elem_classes="workflow-note")
+                        citations = gr.Markdown(elem_classes="workflow-note")
+                    downloads = gr.File(label="Download generated files", file_count="multiple")
+                    hype_report = gr.Markdown(elem_classes="workflow-note")
+                    with gr.Row():
+                        generate_button = gr.Button("Generate content", elem_classes="primary-button")
+                        regenerate_button = gr.Button("Regenerate", elem_classes="secondary-button")
+                        export_button = gr.Button("Export PDF", elem_classes="primary-button")
+                    pdf_download = gr.File(label="PDF export", visible=False)
+
+            with gr.Tab("Feedback"):
+                with gr.Column(elem_classes="section-card"):
+                    gr.Markdown("## 04 · Improve the draft", elem_classes="section-heading")
+                    feedback = gr.Textbox(
+                        label="Feedback for v2",
+                        placeholder="Example: Make the hook more direct and shorten the final paragraph.",
+                        lines=4,
+                    )
+                    revise_button = gr.Button("Generate v2", elem_classes="primary-button")
+                    comparison = gr.Markdown(elem_classes="workflow-note")
+                    history = gr.Markdown(history_summary())
+                    refresh_history = gr.Button("Refresh content history", elem_classes="secondary-button")
+
             generated_state = gr.State({})
-
-        with gr.Column(elem_classes="section-card"):
-            history = gr.Markdown(history_summary())
-            refresh_history = gr.Button("Refresh content history", elem_classes="secondary-button")
 
         gr.HTML("<div id='footer'>The Know How · Grow what you know</div>")
 
@@ -691,17 +731,17 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS) as demo:
     generate_button.click(
         generate_posts,
         inputs=[brief, brief_path, platform, model],
-        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, validation, generated_state],
+        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, hype_report, linkedin_image, instagram_images, comparison, generated_state],
     )
     revise_button.click(
         revise_content,
         inputs=[feedback, brief_path, platform, model, generated_state],
-        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, validation, generated_state],
+        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, hype_report, linkedin_image, instagram_images, comparison, generated_state],
     )
     regenerate_button.click(
         generate_posts,
         inputs=[brief, brief_path, platform, model],
-        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, validation, generated_state],
+        outputs=[linkedin_output, instagram_output, linkedin_visual, instagram_visual, metrics, citations, status, downloads, hype_report, linkedin_image, instagram_images, comparison, generated_state],
     )
     export_button.click(
         export_pdf,
