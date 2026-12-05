@@ -5,6 +5,42 @@
 The Know-How Project turns curated source material into useful, traceable
 content with the help of a language model.
 
+## MVP Scope
+
+- Load approved Markdown documents from separate Primary and Secondary knowledge bases.
+- Build source-grounded prompts using reusable templates and the existing LLM integrations.
+- Create an editable brief that requires human approval before publication.
+- Generate LinkedIn and Instagram content through the Python pipeline and Gradio demo.
+- Run the existing hype checks and render approved Instagram slides and LinkedIn covers.
+- Support human feedback, revisions, and v1/v2 comparison without overwriting earlier drafts.
+- Keep the command-line workflow available alongside the Gradio interface.
+
+## Out of Scope for the MVP
+
+- Vector databases, embeddings, or a full RAG infrastructure.
+- Automatic publishing to social-media platforms.
+- Calendar scheduling and social-media analytics.
+- Multi-client authentication, billing, and production cloud deployment.
+- Automatic approval of research, case studies, briefs, or generated posts.
+
+## Kanban Links
+
+- [Project Kanban board](https://trello.com/b/7D7iVlyy/ac-pt-oct-2026project2)
+- Current project card: `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT`
+- Gradio demo card: tracked on the project Kanban board.
+- FR-006 content pipeline card: tracked on the project Kanban board.
+
+## AI Agent Rules
+
+- Keep Primary company knowledge separate from Secondary research and case studies.
+- Use only approved knowledge-base documents for generated factual claims.
+- Never invent numbers, sources, customer results, or case-study details.
+- Preserve human approval gates before publishing or rendering content.
+- Reuse existing pipeline, hype-check, and image-renderer functions instead of duplicating workflow logic.
+- Keep API keys and local environment files out of source control.
+- Prefer small, testable changes and keep the CLI working when extending the UI.
+- Treat vector stores and full RAG as optional stretch work, not MVP requirements.
+
 ## Requirements
 
 - Keep primary and secondary knowledge sources separate.
