@@ -344,10 +344,29 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 | 2026-12-05 | Fix slide 1 of run K to match the case file; slide design v3: no number-as-hero. Headlines are words (max 6, insight / tension / honest truth), no number-only or number-first headline (prompt + hype check); remove the hero block; a number at most once per slide, normal size, in the body; optional small proof line with case-file numbers only; no boxes, at most one subtle terracotta accent per slide; keep palette, bold headlines, centring. Update tests, re-render the last ready post. | `content_pipeline.py`: `_headline_rules` words-first, `Proof:` line in `INSTAGRAM_FORMAT`. `hype_check.py`: `_number_title`, checks "Slide titles: words first", "Each number at most once per slide", "Proof lines: case-file numbers only"; `split_instagram` reads `proof`; `Rules.case_numbers`. `image_renderer.py`: hero and number boxes removed, `draw_line` one accent, `draw_proof`, `segments` skips step labels. `config/brand.json`: `number_box` removed. `brand_guidelines.md`: Headlines + visual identity text. Tests: `WordsFirstHeadlineTests` (8), `DesignV3Tests` (8); fixture headline "Up to 400 a month" → "Her shop grew slowly". |
 | 2026-12-05 | Run M (`--platform both`): Instagram failed 3 times on "Each number at most once per slide" (gpt-4o kept "He earned $2,000 a month" as the slide 1 headline over a text with $2,000). Make headlines number-free and make the retry say exactly what to change. | `content_pipeline.py`: `_headline_rules` "Headlines contain NO numbers at all" with a wrong/right example; slide 1 role: the number goes in the TEXT. `hype_check.py`: repeated-number details name where the number is (headline / text / proof line) and the fix. Tests: prompt test + updated details test. |
 
+## FR-010 — Gradio demo interface
+
+Status: BUILT (2026-12-05). The UI is a thin interface over the existing
+content pipeline; the CLI remains the primary terminal workflow.
+
+### Acceptance criteria
+
+- [x] Launches with `python -m src.app` from the project root.
+- [x] Brief tab creates an editable brief and requires explicit human approval.
+- [x] Only an approved brief can be sent to `publish_post`.
+- [x] Post tab shows LinkedIn and Instagram outputs side by side.
+- [x] Post tab calls the existing rule-based hype check and displays its report.
+- [x] Passing posts are rendered through the existing image renderer; Instagram
+      shows the seven-slide gallery and LinkedIn shows its cover image.
+- [x] Feedback tab calls `revise_post`, preserves v1, creates v2, and shows a diff.
+- [x] API keys are loaded from the environment and never displayed in the UI.
+- [x] Existing CLI entry point remains available through `python -m src.main`.
+
 ## Change log
 
 | Date | Change | Why |
 |------|--------|-----|
+| 2026-12-05 | Scope change: add a Gradio demo interface on top of the existing CLI pipeline. The demo covers the minimum flow (editable brief → human approval → LinkedIn/Instagram generation → real hype-check report → rendered images → feedback and v1/v2 comparison) while keeping the CLI. | Make the end-to-end workflow easier to demonstrate with visible human approval, post previews, slide images, and revision comparison. The UI calls the existing content, hype-check, and image-renderer functions. |
 | 2026-12-04 | Added PUBLISH (`publish_post`) and HYPE CHECK (`src/hype_check.py`), wired into `src/main.py`. | FR-006 next step. |
 | 2026-12-04 | `prompt_templates.py`: `ANTI_SLOP_PHRASES` and `BANNED_OPENERS` constants; the rendered prompt is byte-for-byte the same. | The hype check reads the same list instead of copying it. |
 | 2026-12-04 | `main.py`: `--collect` became `--collect/--no-collect` (default: no collect); `review_brief` returns the approved brief's path (or `None`). | Needed for `python -m src.main --no-collect` and to hand the brief to PUBLISH. |
