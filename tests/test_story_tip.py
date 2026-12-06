@@ -74,11 +74,11 @@ class PlaybookApprovalTests(HypeTest):
         (self.tmp / "kb" / "primary" / "notes.md").write_text("status: draft\n\nidea", encoding="utf-8")
         self.assertNotIn("primary/notes.md", self.paths())  # a status line must say approved
 
-    def test_real_playbook_is_a_draft_until_we_approve_it(self) -> None:
+    def test_real_playbook_is_approved_and_loaded(self) -> None:
         real = Path(__file__).resolve().parents[1] / "knowledge_base"
         text = (real / "primary" / "playbook.md").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("status: draft"))
-        self.assertNotIn("primary/playbook.md", [i["path"] for i in cp.load_approved_items(KnowledgeBase(real))])
+        self.assertTrue(text.startswith("status: approved"))
+        self.assertIn("primary/playbook.md", [i["path"] for i in cp.load_approved_items(KnowledgeBase(real))])
 
     def test_real_playbook_parses_with_4_to_6_tips_per_pillar_and_no_numbers(self) -> None:
         real = Path(__file__).resolve().parents[1] / "knowledge_base" / "primary" / "playbook.md"

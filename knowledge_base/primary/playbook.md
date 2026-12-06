@@ -1,9 +1,9 @@
-status: draft
+status: approved
 
 # The Know How — Playbook
 
 <!--
-REVIEW BEFORE APPROVING (drafted with AI, December 2026):
+NOTES FOR EDITING (approved December 2026):
 - This is OUR advice, not facts about a case. Posts present it as "our tip", in our voice.
 - General advice only: no numbers, prices or income figures. If you add one, it must come
   from an approved source, cited next to it, e.g. (source: secondary/case_studies/<file>.md).
@@ -32,16 +32,17 @@ Use this pillar for: spotting the know-how you already have and checking that so
 ### Tip: Describe the person you want to help
 - Write one sentence with their role, their problem and the moment they feel it.
 - Avoid "everyone who…": a narrow first audience is easier to reach and to learn from.
-- Check that you know where these people already gather, such as a group, a newsletter or a forum.
 
-### Tip: Talk to people before you build anything
-- Ask about the last time they had the problem, not whether they would buy your idea.
-- Questions to ask: What did you try? What did it cost you in time? What was missing?
+### Tip: Talk to people in your field before you build
+- Start with former colleagues and peers at other companies, not your current team or clients.
+- Find others where they already gather, such as a professional group, a newsletter or a forum.
+- Ask about the last time they had the problem: What did you try? What was missing?
 - Write down their exact words: they often become your product description later.
 
 ### Tip: Check what already exists
 - Search the places where your audience buys or reads for similar products.
-- Note what reviews complain about: that gap is where your experience can help.
+- Note what reviews complain about, and compare it with what you see people struggle with at work.
+- Make sure your angle comes from your own experience, not your employer's methods or materials.
 - If nothing exists, ask why before you assume nobody has thought of it.
 
 ## Package it
@@ -49,7 +50,7 @@ Use this pillar for: spotting the know-how you already have and checking that so
 Use this pillar for: turning what you know into a small product someone can use without you.
 
 ### Tip: Start with the smallest useful format
-- Choose a format you can finish in a few evenings: a checklist, a template, a short guide or a single session.
+- Choose a format small enough to finish next to your job: a checklist, template or short guide.
 - Solve one problem completely rather than many problems halfway.
 - Leave the course, the community and the bundle for later.
 
@@ -59,53 +60,54 @@ Use this pillar for: turning what you know into a small product someone can use 
 - Cut anything that only makes sense inside your current company.
 
 ### Tip: Test a rough version before you polish it
-- Share a plain draft with a few people from your audience.
-- Watch where they hesitate or ask a question, and fix that first.
+- Share a plain draft with someone who has the problem, such as a former colleague.
+- Watch them use it without your help, and fix first where they hesitate.
+- Test with people outside your current employer, so an unfinished draft cannot affect your reputation at work.
 - Spend time on design only once the content works.
 
 ### Tip: Write the promise in one honest sentence
 - Say what the product helps with and who it is for, without results you cannot back up.
-- Questions to ask: Is this true for every buyer? Would I be comfortable if a client quoted it back to me?
+- Questions to ask: Is it true for every buyer? Would I be fine if a client quoted it back?
 - Add what the product does not do, so the right people buy it.
 
 ### Tip: Plan how you will deliver and update it
-- Decide where the file lives and how a buyer receives it.
+- Pick a delivery that runs while you work: a shared file, a download platform or an automatic email.
 - Keep a list of the questions buyers ask: they show what to improve in the next version.
+- Set a date to review that list and publish a corrected version.
 
 ## Price it
 
 Use this pillar for: choosing a price you can explain, and checking it against your time and costs.
 
-### Tip: Look at what similar products cost
-- Note the price range of similar products where you plan to sell.
-- Compare what is included, not only the price.
+### Tip: Compare what similar products include
+- Note what similar products include and what they charge for it.
 - Write down where yours is clearly more useful, and where it is less.
+- Place your price where you can explain the difference in one sentence.
 
 ### Tip: Price the problem, then check your time
-- Ask what the problem costs your buyer today in time or stress.
-- Estimate the hours you will spend on making, selling and answering buyers, and be honest about support.
-- If the price cannot cover your time in a realistic number of sales, change the format, not only the price.
+- Ask what buyers use today instead: their own time, a course or a consultant.
+- Set your price in relation to that alternative, not to what feels comfortable to ask.
+- Estimate the hours for making, selling and answering buyers, and be honest about support.
+- If the price cannot cover those hours, change the format, not only the price.
 
-### Tip: Test the price with real buyers
+### Tip: Test one simple offer with real buyers
+- Start with one product and one price, and add options only when buyers ask for them.
 - Ask for a real purchase or a pre-order, not an opinion about the price.
-- Write down how many people looked and how many bought.
-- Change one thing at a time, so you know what made the difference.
+- Sell outside your employer's clients and colleagues, so a test never becomes a work conflict.
+- Write down how many people looked and how many bought, and change one thing at a time.
 
 ### Tip: Count the costs that come with selling
 - List platform fees, payment fees, tax and any tools you pay for.
 - Check official guidance or ask an accountant about tax in your country before you start selling.
 - Keep these records from the first sale.
 
-### Tip: Keep your first offer simple
-- Start with one product and one price.
-- Add options only when buyers ask for them.
-
 ## Reality check
 
-Use this pillar for: the time, effort and limits that the success stories leave out.
+Use this pillar for: the time, effort and limits that the stories you read online leave out.
 
-### Tip: Protect the time before you start
+### Tip: Protect the time for all the work
 - Look at your calendar and choose the hours you can protect next to your job and family.
+- Block time for marketing, buyer messages, updates and admin, not only for making the product.
 - Plan the first version to fit those hours, not the hours you wish you had.
 - Questions to ask: What will I stop doing to make this time? Who needs to know?
 
@@ -117,13 +119,8 @@ Use this pillar for: the time, effort and limits that the success stories leave 
 ### Tip: Expect a slow start
 - Plan for quiet weeks with no sales, and decide in advance what you want to learn from them.
 - Track a few simple signals: visits, questions and sales.
-- Set a date to review whether to continue, change or stop.
-
-### Tip: Count the work nobody posts about
-- Add marketing, messages from buyers, updates and admin to your time plan.
-- Notice which task takes most of your time, and simplify that one first.
 
 ### Tip: Keep it a test, not a promise
-- Treat the first version as an experiment you are allowed to stop.
 - Do not leave your job or spend your savings on the first idea.
-- Remember that other people's results vary: their story is not a forecast for yours.
+- Before you start, write down what you would accept as a reason to stop.
+- Set a date to review whether to continue, change or stop.
