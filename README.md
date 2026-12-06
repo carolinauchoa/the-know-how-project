@@ -143,6 +143,25 @@ Give feedback again for v3, v4…, or `d` when you are done. `--no-iterate` skip
 
 **Trello card:** `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT` (FR-002, FR-004, FR-008)
 
+## Uniqueness evidence (FR-007)
+
+Our pipeline vs. ChatGPT with the same request and no extra information, in [`comparison/`](comparison/):
+
+- [`comparison/RESULTS.md`](comparison/RESULTS.md): both posts through the same hype check, check by check,
+  for LinkedIn and Instagram, plus simple facts and both posts in full. Our posts come from run N
+  (`outputs/2026-12-05_ana-s-template-success/`).
+- [`comparison/blind/`](comparison/blind/): the posts shuffled as X / Y, and `SCORING.md`, where each of us
+  scores the README questions by hand. Open `KEY.md` only after scoring.
+- [`comparison/human_review_example.md`](comparison/human_review_example.md): a false claim built from two
+  true facts, which the hype check passed and a person caught.
+- [`comparison/STRATEGIES.md`](comparison/STRATEGIES.md): what makes our output different, and where each
+  part lives in the code.
+
+```bash
+python -m src.compare            # rewrites comparison/RESULTS.md from comparison/inputs/
+python -m src.compare --blind    # also shuffles the blind files (refuses once KEY.md exists; --force)
+```
+
 ## How to run the Gradio demo (FR-010)
 
 From the project root:

@@ -379,6 +379,41 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 | 2026-12-05 | Pillar rotation (FR-006 monitor): small history of pillars used (from previous runs' brief.md), prefer the least-used pillars so all 4 come up over time, still one different pillar per topic; new `--pillar "<name>"` to force one pillar; tests (unused "Price it" first, --pillar forces it, no history as today); 2 real runs of the topic step. | History from approved briefs, no new file. `content_pipeline.py`: `pillar_history`, `preferred_pillars`, `_rotation_rules`, `_by_history`; `vary_pillars(…, wanted, forced)` also re-pairs topics on a non-preferred pillar (same one repair call); `suggest_topics(…, history, pillar)`. `main.py`: `--pillar` (`pillar_choice`), `show_rotation`, `pick_topics(…, pillar, history)`. Tests: `PillarRotationTests` (8). |
 | 2026-12-05 | Fix slide 1 of run K to match the case file; slide design v3: no number-as-hero. Headlines are words (max 6, insight / tension / honest truth), no number-only or number-first headline (prompt + hype check); remove the hero block; a number at most once per slide, normal size, in the body; optional small proof line with case-file numbers only; no boxes, at most one subtle terracotta accent per slide; keep palette, bold headlines, centring. Update tests, re-render the last ready post. | `content_pipeline.py`: `_headline_rules` words-first, `Proof:` line in `INSTAGRAM_FORMAT`. `hype_check.py`: `_number_title`, checks "Slide titles: words first", "Each number at most once per slide", "Proof lines: case-file numbers only"; `split_instagram` reads `proof`; `Rules.case_numbers`. `image_renderer.py`: hero and number boxes removed, `draw_line` one accent, `draw_proof`, `segments` skips step labels. `config/brand.json`: `number_box` removed. `brand_guidelines.md`: Headlines + visual identity text. Tests: `WordsFirstHeadlineTests` (8), `DesignV3Tests` (8); fixture headline "Up to 400 a month" → "Her shop grew slowly". |
 | 2026-12-05 | Run M (`--platform both`): Instagram failed 3 times on "Each number at most once per slide" (gpt-4o kept "He earned $2,000 a month" as the slide 1 headline over a text with $2,000). Make headlines number-free and make the retry say exactly what to change. | `content_pipeline.py`: `_headline_rules` "Headlines contain NO numbers at all" with a wrong/right example; slide 1 role: the number goes in the TEXT. `hype_check.py`: repeated-number details name where the number is (headline / text / proof line) and the fix. Tests: prompt test + updated details test. |
+| 2026-12-06 | Card 7 (FR-007): build the uniqueness comparison, no commit. (1) Pick our best ready LinkedIn + Instagram posts (hype check PASS, story + tip, HR know-how → product), copy them + slides to `comparison/inputs/`; (2) new `src/compare.py` reusing the hype check, no new rules → `comparison/RESULTS.md` (table per platform with ChatGPT's failing text, simple facts, both posts in full), `python -m src.compare`; (3) blind X/Y files, `KEY.md`, `SCORING.md` for Carolina and Tamara; (4) `human_review_example.md` (the "$2,000 a month … in just five weeks" run); (5) `STRATEGIES.md` with code locations; tests with mock files; update requirements + README. | Picked run N (Ana Colak Fustin): both posts v1, passed on the first try with no feedback or hand edits, so it is a fair match for ChatGPT's one-shot answer; both fact checks clean; slides rendered. New `src/compare.py` (`chatgpt_sections`, `as_slides`, `load_posts`, `sources_used`, `simple_facts`, `check_table`, `render_results`, `scoring_sheet`, `write_blind`, CLI `--dir --kb --blind --force`). `hype_check.py`: `classify_numbers` and `income_promise_sentences` split out of `check_numbers` / `check_income_promise` (same behaviour) so the comparison reuses them. `comparison/`: inputs, RESULTS.md, blind/, human_review_example.md, STRATEGIES.md. `tests/test_compare.py` (17 tests, 260 in total). README "Uniqueness evidence". Result: ours PASS 11/11 (LinkedIn) and 20/20 (Instagram); ChatGPT FAIL 6 of 11 and 13 of 20 (banned #PassiveIncome / #SideHustle, no disclaimer, no tip, 11 prices not in the KB, 1 income promise). |
+
+## FR-007 — Uniqueness comparison (our pipeline vs ChatGPT)
+
+Status: BUILT (2026-12-06). Blind scoring by hand still to do (Carolina, Tamara).
+
+### Acceptance criteria
+
+- [x] Post A chosen from a ready run with the story + tip model, hype check PASS on both platforms and a clean
+      fact check: run N (`outputs/2026-12-05_ana-s-template-success/`, Ana Colak Fustin, recruitment know-how →
+      resume templates; Reality check). Copied unedited to `comparison/inputs/ours_linkedin.md`,
+      `ours_instagram.md`, and the 7 slides to `comparison/inputs/ours_slides/`.
+- [x] Post B: ChatGPT's answers to the README request, saved by hand in
+      `comparison/inputs/chatgpt_linkedin_instagram.md`. Only the text after "## Result:" is checked.
+- [x] `python -m src.compare` runs the existing hype check (`check_post`, no new rules) on A and B, with the same
+      approved KB and no brief, and writes `comparison/RESULTS.md`. That file has:
+      - a table per platform: each check, ours PASS/FAIL vs ChatGPT PASS/FAIL, and the failing text
+      - simple facts: real sources used, numbers from a named source, numbers not in the KB, income promises,
+        banned phrases, exact disclaimer
+      - both posts in full
+- [x] ChatGPT's carousel markup ("### SLIDE 1 — HOOK", "# INSTAGRAM CAPTION") is read as "Slide 1:" / "Caption:",
+      so its slides are checked and do not fail only for markup. RESULTS.md says so.
+- [x] "Numbers from a named source" counts only numbers that are in the case file of a person the post names.
+      The hype check is looser (any number in the KB), so "3 ideas" or "9-to-5" can match by chance.
+- [x] `python -m src.compare --blind` writes `comparison/blind/linkedin_post_x.md` / `_y.md`,
+      `instagram_post_x.md` / `_y.md` (shuffled, status line removed), `KEY.md` and `SCORING.md`. SCORING.md has
+      the README questions as a table for Carolina and for Tamara, plus the PoC decision rule. It refuses to
+      reshuffle once `KEY.md` exists (`--force` overrides).
+- [x] `comparison/human_review_example.md`: run B's merged claim ("$2,000 a month … in just five weeks"). It
+      covers the sentence, why the hype check passed it, what the human review and the fact check flagged,
+      and what we fixed.
+- [x] `comparison/STRATEGIES.md`: KB grounding, story + tip, anti-slop rules, templates, hype check, fact check,
+      human approval gates, v1 → v2 iteration, each with its place in the code.
+- [x] Tests with mock files (`tests/test_compare.py`, 17 tests, no LLM).
+- [ ] Blind scoring filled in by both of us, `KEY.md` opened, result in the README "Results" section.
 
 ## FR-010 — Gradio demo interface
 
@@ -444,3 +479,4 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-05 | Run L fix 2: dropped "but he made it work" (not in the case file), by hand as `linkedin_v3.md` (v1, v2 kept). Hype check PASS (11 checks, 131 words), fact check clean; `feedback_v2.md`, `changes_v2_to_v3.md`, `linkedin_cover_v3.png` written. | Human fix of an unsupported claim without a number. |
 | 2026-12-05 | Real run M (`understanding-pricing-for-your-product`, `--platform both`, `PUBLISH_MODEL=gpt-4o`, KB copy with the playbook approved). Rotation: Find it 1 / Package it 1 / Price it 0 / Reality check 1 → Price it first. Brief: Alex, "Money earned: $2,000 revenue per month", Price it → "Price the problem, then check your time". LinkedIn v1 PASS (11 checks), fact check clean. Instagram v1 / v1b / v1c FAIL: "Each number at most once per slide" every time (slide 1 headline "He earned $2,000 a month" + the same number in the text); v1 also had a banned phrase. Quit after one regenerate: Instagram NOT READY, no slides. | The words-first check only catches a number at the start; a number in the middle of a headline still repeated → fix above. |
 | 2026-12-05 | Real run N after the fix (`ana-s-template-success`, `--platform both`, same setup). Brief: Ana Colak Fustin, "Sales: Up to 400 templates a month", Reality check → "Count the work nobody posts about". LinkedIn v1 PASS (11) and Instagram v1 PASS (20) on the first try, both fact checks clean; 7 slides + `linkedin_cover.png`. All 7 headlines are words ("Nobody mentions the SEO part.", "A slow start", … "What would you simplify first?"); slide 1 text "Ana sold up to 400 resume templates a month." matches the case file. For human review: slide 1 headline is the prompt's own style example word for word (it fits Ana's case: she had to learn SEO); LinkedIn "Her work was so successful" is a judgement, not in the case. 243 tests pass. | Fix confirmed on a real run. |
+| 2026-12-06 | FR-007 uniqueness comparison: `src/compare.py`, `comparison/` (inputs, RESULTS.md, blind scoring files, human review example, strategies), `tests/test_compare.py`; README "Uniqueness evidence". `hype_check.py`: `classify_numbers` and `income_promise_sentences` split out (no behaviour change). | Show with the same checks, side by side, how our pipeline's posts differ from ChatGPT's with no extra information; prepare the blind human scoring. |

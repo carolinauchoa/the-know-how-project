@@ -219,8 +219,9 @@ def check_disclaimer(text: str, rules: Rules, where: str = "") -> CheckResult:
                                             f'Expected exactly: "{rules.disclaimer}"')
 
 
-def check_numbers(text: str, rules: Rules) -> CheckResult:
-    """Every number / % / $ / € amount must be in the KB or brief, or carry '(estimate)'."""
+def classify_numbers(text: str, rules: Rules) -> tuple[list[str], list[str], list[str]]:
+    """(grounded, estimates, unsupported) numbers of a post, the way the numbers check sees them.
+    Unsupported entries read "<number> — in: <line>"."""
     body = _HASHTAG.sub(" ", _LIST_MARKER.sub("", _SLIDE.sub(lambda m: m.group(2), text)))
     body = STEP_LABEL.sub(" ", _URL.sub(" ", body))
     unsupported, estimates, grounded = [], [], []
@@ -238,6 +239,12 @@ def check_numbers(text: str, rules: Rules) -> CheckResult:
         else:
             line = body[body.rfind("\n", 0, match.start()) + 1:].split("\n", 1)[0]
             unsupported.append(f"{raw} — in: {line.strip()}")
+    return grounded, estimates, unsupported
+
+
+def check_numbers(text: str, rules: Rules) -> CheckResult:
+    """Every number / % / $ / € amount must be in the KB or brief, or carry '(estimate)'."""
+    grounded, estimates, unsupported = classify_numbers(text, rules)
     if unsupported:
         return CheckResult("Numbers grounded in KB", False,
                            "Not in the approved KB or brief, and no \"(estimate)\": " + _quote(unsupported))
@@ -261,12 +268,8 @@ def _attributed(promise: re.Match, sentence: str, people: list[str]) -> bool:
                for name in people)
 
 
-def check_income_promise(text: str, rules: Rules | None = None) -> CheckResult:
-    """income_promise: a sentence with a money amount or 'per month' / 'a month' / 'monthly' AND either
-    - you/your + earn/make/income/revenue ("you can earn $2,000 monthly"), or
-    - promise wording: can/could/will/may/might/would + earn/make/generate/bring in/income/revenue
-      ("templates can lead to earning $2,000 monthly"), unless the modal's subject is a case-study
-      person ("Alex could earn ...", "Ana's shop would make ...")."""
+def income_promise_sentences(text: str, rules: Rules | None = None) -> list[str]:
+    """Every sentence that promises the reader income (see check_income_promise)."""
     people = rules.people if rules else []
     bad = []
     for sentence in sentences(remove_disclaimer(text, rules.disclaimer) if rules else text):
@@ -276,6 +279,16 @@ def check_income_promise(text: str, rules: Rules | None = None) -> CheckResult:
         promises = [m for m in _PROMISE.finditer(sentence) if not _attributed(m, sentence, people)]
         if to_reader or promises:
             bad.append(sentence)
+    return bad
+
+
+def check_income_promise(text: str, rules: Rules | None = None) -> CheckResult:
+    """income_promise: a sentence with a money amount or 'per month' / 'a month' / 'monthly' AND either
+    - you/your + earn/make/income/revenue ("you can earn $2,000 monthly"), or
+    - promise wording: can/could/will/may/might/would + earn/make/generate/bring in/income/revenue
+      ("templates can lead to earning $2,000 monthly"), unless the modal's subject is a case-study
+      person ("Alex could earn ...", "Ana's shop would make ...")."""
+    bad = income_promise_sentences(text, rules)
     if bad:
         return CheckResult("Income promise (income_promise)", False,
                            "Promises income; keep the result attributed to the person (past tense): "
