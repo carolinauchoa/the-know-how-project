@@ -273,3 +273,13 @@ class CliTests(TempDirTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_past_posts_are_style_only_never_a_fact_source():
+    items = cp.load_approved_items(KnowledgeBase())
+    past = [item for item in items if item["path"].startswith("primary/past_content/")]
+    assert past and not any(cp.is_fact_source(item) for item in past)
+    # The case's own wording resolves to the case study, never to a past post that repeats it.
+    assert cp.find_item_with_fact(items, "over 6,000 products sold")["path"].startswith("secondary/")
+    # A past post's rewording ("sold over 6,000 products") used to resolve to that past post; now to nothing.
+    assert cp.find_item_with_fact(items, "sold over 6,000 products") is None

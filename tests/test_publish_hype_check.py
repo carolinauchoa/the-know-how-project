@@ -100,10 +100,15 @@ BODY_PARAGRAPHS = [
 QUESTION = "What is one small template from your job that you could test first?"
 
 
+COVER = "She kept her day job"
+
+
 def linkedin_post(hook: str = "Ana sold up to 400 templates a month on Etsy.", paragraphs=None,
-                  question: str = QUESTION, disclaimer: str = DISCLAIMER, tags: str = "#HR #Templates") -> str:
+                  question: str = QUESTION, disclaimer: str = DISCLAIMER, tags: str = "#HR #Templates",
+                  cover: str | None = COVER) -> str:
     parts = [hook, *(BODY_PARAGRAPHS if paragraphs is None else paragraphs), question + "\n" + disclaimer]
-    return "\n\n".join(parts) + (f"\n{tags}" if tags else "") + "\n"
+    return ("\n\n".join(parts) + (f"\n{tags}" if tags else "") + (f"\n\nCover: {cover}" if cover else "")
+            + "\n")
 
 
 ICONS = ["calendar", "search", "hourglass", "layers", "pencil", "scale", "footprints"]
@@ -268,8 +273,15 @@ class LinkedinFormatTests(HypeTest):
     def test_word_count(self) -> None:
         self.assertCheck(linkedin_post(), "linkedin", "Word count", True)
         result = self.assertCheck(linkedin_post(paragraphs=BODY_PARAGRAPHS[:2]), "linkedin", "Word count", False)
-        self.assertIn("add at least", result.details)
-        self.assertCheck(linkedin_post(paragraphs=BODY_PARAGRAPHS * 3), "linkedin", "Word count", False)
+        self.assertRegex(result.details, r"^Too short: \d+ words, needs at least 120 ")
+        result = self.assertCheck(linkedin_post(paragraphs=BODY_PARAGRAPHS * 3), "linkedin", "Word count", False)
+        self.assertRegex(result.details, r"^Too long: \d+ words, max 200 ")
+
+    def test_length_message_wording(self) -> None:
+        self.assertEqual(hc.length_message(119, 120, 200), "Too short: 119 words, needs at least 120")
+        self.assertEqual(hc.length_message(205, 120, 200), "Too long: 205 words, max 200")
+        self.assertEqual(hc.length_message(1, 2, 200), "Too short: 1 word, needs at least 2")
+        self.assertEqual(hc.word_count_text(1), "1 word")
 
     def test_short_paragraphs(self) -> None:
         self.assertCheck(linkedin_post(), "linkedin", "Short paragraphs", True)
@@ -937,7 +949,8 @@ class FlowFixTests(HypeTest):
             cli.publish_and_check(self.brief, self.kb, "linkedin", llm, images=False)
         self.assertEqual(len(llm.calls), 2)
         message = next(line for line in printed if line.startswith("LENGTH STILL FAILS after the automatic retry"))
-        self.assertIn("add at least", message)
+        self.assertIn("Too short:", message)
+        self.assertIn("needs at least 120", message)
         self.assertIn("PUBLISH_MODEL", message)
         summary = printed[printed.index("\n--- SUMMARY ---") + 1]
         self.assertTrue(summary.startswith("linkedin: NOT READY (linkedin_v1b.md): LENGTH STILL FAILS"))
@@ -1072,3 +1085,51 @@ class CliArgsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoverHeadlineTests(HeadlineTests):
+    """The LinkedIn cover headline: max 6 words, words first, same rules as slide headlines."""
+
+    def test_short_cover_headline_passes(self) -> None:
+        result = self.assertCheck(linkedin_post(cover="She kept her day job"), "linkedin", "Cover headline", True)
+        self.assertIn('"She kept her day job"', result.details)
+
+    def test_cover_headline_is_max_6_words(self) -> None:
+        result = self.assertCheck(linkedin_post(cover="Ana sold her templates slowly on Etsy for years"),
+                                  "linkedin", "Cover headline", False)
+        self.assertIn("9 words, max 6", result.details)
+
+    def test_cover_headline_follows_the_slide_headline_rules(self) -> None:
+        for cover, problem in (("400 templates a month", "has a number"), ("Her success story", "vague word"),
+                               ("Takeaway", "generic label"), ("Our tip, step 1:", "step label")):
+            result = self.assertCheck(linkedin_post(cover=cover), "linkedin", "Cover headline", False)
+            self.assertIn(problem, result.details)
+
+    def test_missing_cover_line_fails(self) -> None:
+        result = self.assertCheck(linkedin_post(cover=None), "linkedin", "Cover headline", False)
+        self.assertIn('no "Cover:" line', result.details)
+
+    def test_cover_line_is_not_part_of_the_post(self) -> None:
+        body, cover = hc.split_cover(linkedin_post(cover="She kept her day job"))
+        self.assertEqual(cover, "She kept her day job")
+        self.assertNotIn("Cover:", body)
+        self.assertTrue(body.rstrip().endswith("#HR #Templates"))
+        # The ending and word-count checks see the post without the cover line.
+        self.assertCheck(linkedin_post(), "linkedin", "Ends with question + disclaimer", True)
+
+    def test_step_label_as_slide_headline_fails(self) -> None:
+        slides = self._slides()
+        slides[3] = ("Our tip, step 1:", "Write down the work questions colleagues ask you.", slides[3][2])
+        result = self.assertCheck(instagram_post(slides), "instagram", "Slide titles: no step labels", False)
+        self.assertIn("Slide 4", result.details)
+        self.assertCheck(instagram_post(), "instagram", "Slide titles: no step labels", True)
+
+    def test_prompts_ask_for_the_cover_and_the_headline_rules(self) -> None:
+        brief = cp.save_output(BRIEF, self.tmp / "out" / "2026-12-06_cover" / "brief.md")
+        li, ig = scripted_llm(linkedin_post()), scripted_llm(instagram_post())
+        cp.publish_post(brief, self.kb, "linkedin", li)
+        cp.publish_post(brief, self.kb, "instagram", ig)
+        self.assertIn('Cover: <the headline of the cover image: max 6 words', li.calls[0])
+        self.assertIn("A headline, not the first sentence of the post: max 6 words", li.calls[0])
+        self.assertIn('"Slide 4: Our tip, step 1:" is wrong', ig.calls[0])
+        self.assertIn("A number appears at most ONCE per slide", ig.calls[0])

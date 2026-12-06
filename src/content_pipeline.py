@@ -43,8 +43,11 @@ _STATUS_LINE = re.compile(r"^status:\s*\w+\s*$", re.MULTILINE)
 _NUMBER = re.compile(r"\d[\d,.]*\d|\d")
 # Writing rules and advice, not facts: never the source of a key fact or a number.
 RULES_FILES = ("brand_guidelines", "playbook")
+# Past posts show our style only. They repeat case facts word for word, so they must never be a fact's source.
+STYLE_ONLY = ("primary/past_content/",)
 PLAYBOOK_FILE = "playbook.md"
 PILLARS = ("Find it", "Package it", "Price it", "Reality check")
+PLATFORM_NAMES = {"linkedin": "LinkedIn", "instagram": "Instagram", "both": "LinkedIn and Instagram"}
 
 
 def build_prompt(topic: str, template_name: str = "trade_off_card") -> str:
@@ -152,8 +155,9 @@ def closest_source_line(fact: str, source_text: str) -> str | None:
 
 
 def is_fact_source(item: dict) -> bool:
-    """False for writing-rules files (brand guidelines): they hold rules, not story facts."""
-    return not any(name in item["path"] for name in RULES_FILES)
+    """False for writing-rules files (brand guidelines, playbook) and style samples (past posts):
+    they hold rules or copies, not story facts."""
+    return not any(name in item["path"] for name in (*RULES_FILES, *STYLE_ONLY))
 
 
 def find_item_with_fact(items: list[dict], fact: str) -> dict | None:
@@ -768,11 +772,14 @@ or what did not work, from the case (attributed to the person) or from the tip's
 
 <the disclaimer>
 
+Cover: <the headline of the cover image: max 6 words, see "Cover headline" below>
+
 Rules:
 - Every part above is required (the third step is optional); do not merge, drop or reorder parts.
 - The steps talk to the reader ("Write down...", "Ask..."). They never name the person in the case.
 - No paragraph has more than 3 sentences.
-- At most 3 hashtags, all on one line at the very end, after the disclaimer.
+- At most 3 hashtags, all on one line after the disclaimer.
+- The very last line is "Cover: " + the cover headline. It is not part of the post text.
 - The last body line is ONE question to the reader (ending with "?").
 - Then, on its own line, the disclaimer exactly as written below.
 - No "Visual:" lines, no emojis, no headings, no markdown bold."""
@@ -802,7 +809,8 @@ Slide roles (same order as every post: hook, story, lesson, tip, reality check, 
 - Slide 2 STORY: what happened to the person, in the third person, with their name; their facts only.
 - Slide 3 LESSON: what we take from the story, in our voice ("we").
 - Slide 4 TIP, first step: the text starts with "Our tip, step 1:" and gives one action for the reader.
-  The headline states the action (e.g. "List the questions you get").
+  The headline states the action (e.g. "List the questions you get"). Never write the step label as the
+  headline: "Slide 4: Our tip, step 1:" is wrong; "Slide 4: List the questions you get" is right.
 - Slide 5 TIP, next step: the text starts with "Step 2:" (add "Step 3:" in the same text if the tip has
   a third step). The headline states the action. Steps never name the person in the case.
 - Slide 6 REALITY CHECK (shown on a terracotta background): the honest detail about effort, time or
@@ -902,7 +910,7 @@ Every post follows this order: Hook (a real fact from the case) -> Lesson -> Tip
 {brand_disclaimer(items)}
 
 ## {PLATFORM_FORMATS[platform]}
-{_headline_rules(items) if platform == "instagram" else ""}
+{_headline_rules(items) if platform == "instagram" else _cover_rules(items)}
 {revision}{fix}
 Answer with ONLY the post text, nothing before or after it."""
 
@@ -929,6 +937,21 @@ Icons (the "Icon:" line of each slide, checked automatically):
 {listed}"""
 
 
+def _cover_rules(items: list[dict]) -> str:
+    """The LinkedIn cover headline: the same rules as a carousel slide headline."""
+    vague = ", ".join(f'"{w}"' for w in vague_headline_words(items))
+    labels = ", ".join(f'"{w}"' for w in generic_headline_labels(items))
+    return f"""
+Cover headline (the "Cover:" line, checked automatically; drawn big on the cover image):
+- A headline, not the first sentence of the post: max 6 words, an insight, a tension or an honest truth
+  from the story. Style: "She kept her day job.", "The first year was the slow part."
+- Words only: no digits, no $, €, £ or %.
+- Never these vague words: {vague}.
+- Never a label on its own or a label with a colon: {labels}, "Our tip, step 1:".
+- Results stay attributed to the person, never "you can earn".
+"""
+
+
 def _headline_rules(items: list[dict]) -> str:
     """Slide-title rules for the carousel; word lists come from the brand guidelines."""
     vague = ", ".join(f'"{w}"' for w in vague_headline_words(items))
@@ -942,6 +965,8 @@ Headlines (the text after "Slide N:", checked automatically):
   slowly" over "Alex earned $2,000 revenue per month." The number belongs in the slide text, once.
 - Never these vague words: {vague}.
 - Never a label on its own: {labels}.
+- Never a step label as the headline ("Our tip, step 1:", "Step 2:"): the label starts the slide TEXT.
+- A number appears at most ONCE per slide: never in both the headline and the text (or the proof line).
 - Results stay attributed to the person ("Alex earned $2,000 a month"), never "you can earn".
 {_icon_rules()}"""
 
@@ -980,20 +1005,70 @@ def publish_post(
 # ----------------------------------------------------------------------- ITERATE
 
 
+def _revision_structure(platform: str) -> str:
+    """The structure a revision must keep, with the length limits of the hype check."""
+    from .hype_check import CAPTION_MAX_WORDS, LINKEDIN_WORDS, SLIDE_COUNT, SLIDE_TEXT_MAX_WORDS
+
+    if platform == "instagram":
+        return (f"- Keep the structure: exactly {SLIDE_COUNT} slides in the same roles (hook → story → tip steps on\n"
+                f"  slides 4 and 5 → reality check → closing question on slide {SLIDE_COUNT} with the exact disclaimer),\n"
+                f"  then the caption. Keep each slide text at most {SLIDE_TEXT_MAX_WORDS} words and the caption at most "
+                f"{CAPTION_MAX_WORDS} words.")
+    low, high = LINKEDIN_WORDS
+    return ("- Keep the structure, each part its own paragraph: hook → story → lesson → tip intro and numbered\n"
+            "  steps → reality check → the closing question ON ITS OWN LINE → the exact disclaimer → hashtags →\n"
+            "  the \"Cover:\" line last (keep it word for word unless the feedback is about the cover).\n"
+            "  Never merge the question into the reality check or into the disclaimer.\n"
+            f"- Keep the length between {low} and {high} words (disclaimer and hashtags not counted). A change of tone\n"
+            "  rewords sentences; it does not add or remove parts.")
+
+
+_QUESTION_SPLIT = re.compile(r"(?<=[.!])\s+(?=[^.!?]*\?\s*$)")
+
+
+def keep_closing_lines(text: str, disclaimer: str) -> str:
+    """LinkedIn: the closing question on its own paragraph and the exact disclaimer on its own last line
+    (hashtags may follow). Fixes a revision that merged them; anything else is left as it is."""
+    if not disclaimer.strip():
+        return text
+    lines = text.strip().splitlines()
+    tags, cover = [], ""
+    while lines and (not lines[-1].strip() or re.fullmatch(r"\s*(#\w+\s*)+", lines[-1])
+                     or re.match(r"^\s*[*_]*cover\b[^:\n]*:", lines[-1], re.IGNORECASE)):
+        line = lines.pop().strip()
+        if line.lower().lstrip("*_").startswith("cover"):
+            cover = line
+        elif line:
+            tags.insert(0, line)
+    body = "\n".join(lines).rstrip()
+    found = list(re.finditer(r"\s+".join(map(re.escape, disclaimer.split())), body))
+    if not found or body[found[-1].end():].strip():
+        return text  # no exact disclaimer, or text after it: the hype check reports it
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body[:found[-1].start()].strip()) if p.strip()]
+    if paragraphs and paragraphs[-1].endswith("?"):
+        parts = _QUESTION_SPLIT.split(" ".join(paragraphs[-1].split()), maxsplit=1)
+        if len(parts) == 2:
+            paragraphs[-1:] = parts
+    end = ("\n\n" + " ".join(tags) if tags else "") + ("\n\n" + cover if cover else "")
+    return "\n\n".join([*paragraphs, disclaimer.strip()]) + end + "\n"
+
+
 def _revision_block(post_text: str, feedback: str, platform: str) -> str:
+    name = PLATFORM_NAMES.get(platform, platform)
     return f"""
 ## REVISION: change the current post so it follows the human feedback
 This is not a new post. Start from the current post below.
 - Change ONLY what the feedback asks for; keep every other line word for word
   (same order, same slide numbers, same Icon: and Visual: lines unless the feedback is about them).
-- The feedback may cover several platforms. This is the {platform} post: apply only the parts that
+{_revision_structure(platform)}
+- The feedback may cover several platforms. This is the {name} post: apply only the parts that
   fit it (e.g. "slide 1" is about the Instagram carousel) and ignore the rest.
 - All the rules above still apply and win over the feedback. If the feedback asks for something
   they forbid (an invented number, a promise to the reader, a banned word, a label headline,
   a changed disclaimer), do not do that part.
 - If the feedback asks for another person's story, use only that person's file from the knowledge
   base: their name, their numbers, their "what did not work". Do not mix in the first person's facts.
-- Keep the {platform} format above exactly (structure, slide count, disclaimer word for word).
+- Keep the {name} format above exactly (structure, slide count, disclaimer word for word).
 
 ### Current post (the version to revise)
 {post_text.strip()}
@@ -1027,7 +1102,8 @@ def revise_post(
     current = re.sub(r"\Astatus:[^\n]*\n+", "", post_text.lstrip())  # the status line is not part of the post
     prompt = _publish_prompt(brief_text, items, platform, fix_instructions, previous_draft,
                              revision=_revision_block(current, feedback, platform))
-    return strip_fences(generate(prompt)) + "\n"
+    revised = strip_fences(generate(prompt)) + "\n"
+    return keep_closing_lines(revised, brand_disclaimer(items)) if platform == "linkedin" else revised
 
 
 _FRONT_NAME = re.compile(r"^name:\s*(.+)$", re.MULTILINE)

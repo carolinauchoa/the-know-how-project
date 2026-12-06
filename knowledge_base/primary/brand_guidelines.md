@@ -31,6 +31,7 @@ Calm, warm and bold: text-only slides with big headlines and big real numbers. T
 
 - **Dark green:** #2F4A3A — background of the cover (slide 1) and the last slide (slide 7)
 - **Terracotta:** #C4673F — background of the reality-check slide (slide 6); numbers on cream slides
+- **Dark terracotta:** #A8522F — in the Gradio app only: background of action buttons, the current step and the "Needs a fix" badge, always with cream text (4.6:1). Not used on slides.
 - **Cream:** #F4EDE4 — background of the other slides; text on green and terracotta
 - **Near-black:** #1E1E1E — text on cream slides
 - Numbers are shown once, at normal size, in the slide text. No boxes behind numbers; at most one subtle accent per slide (the first number in terracotta text on cream slides). An optional small "proof line" at the bottom of a slide (e.g. "6,000+ products · 50+ countries") holds only numbers from the case file.

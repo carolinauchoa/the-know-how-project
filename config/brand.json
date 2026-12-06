@@ -9,6 +9,10 @@
       "hex": "#C4673F",
       "name": "terracotta"
     },
+    "terracotta_dark": {
+      "hex": "#A8522F",
+      "name": "dark terracotta (text on cream, 4.62:1; cream text on it, 4.62:1)"
+    },
     "cream": {
       "hex": "#F4EDE4",
       "name": "cream"

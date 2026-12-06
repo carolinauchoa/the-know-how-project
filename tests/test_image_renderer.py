@@ -381,19 +381,25 @@ class IconTests(RendererTest):
 
 
 class LinkedinTests(RendererTest):
-    def test_cover_from_hook(self) -> None:
-        post = self.write("linkedin_v1b.md", ready(linkedin_post(hook=HOOK)))
+    def test_cover_from_the_cover_headline(self) -> None:
+        post = self.write("linkedin_v1b.md", ready(linkedin_post(hook=HOOK, cover="She kept her day job")))
         with DrawnText() as drawn:
             path = ir.render_linkedin(post, self.rules, self.brand)
         self.assertEqual(path, self.run / "linkedin_cover.png")
         with Image.open(path) as img:
             self.assertEqual(img.size, (1200, 1200))
             self.assertEqual(img.getpixel((5, 5)), rgb(GREEN))
-        self.assertIn(HOOK, drawn.joined())
         lines = drawn.lines[1:]  # after the footer line (logo + tagline), drawn first
-        self.assertTrue(lines[0].startswith("Ana sold"))  # the hook only: no big number above it
+        self.assertEqual(" ".join(lines), "She kept her day job")  # the short headline only
+        self.assertNotIn(HOOK, drawn.joined())  # not the first sentences of the post
+        self.assertNotIn("SEO", drawn.joined())
+
+    def test_cover_falls_back_to_the_hook_for_older_posts(self) -> None:
+        post = self.write("linkedin_v1b.md", ready(linkedin_post(hook=HOOK, cover=None)))
+        with DrawnText() as drawn:
+            ir.render_linkedin(post, self.rules, self.brand)
+        self.assertIn(HOOK, drawn.joined())
         self.assertEqual(len([t for _, t, _ in drawn.calls if "400" in t]), 1)  # the number once
-        self.assertNotIn("SEO", drawn.joined())  # only the hook, not the body
 
     def test_cover_refuses_post_that_is_not_ready(self) -> None:
         post = self.write("linkedin_v1.md", "status: failed\n\n" + linkedin_post())

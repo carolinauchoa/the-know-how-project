@@ -30,7 +30,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from .content_pipeline import READY_STATUS, version_round
-from .hype_check import STEP_LABEL, Rules, number_matches, split_instagram
+from .hype_check import STEP_LABEL, Rules, number_matches, split_cover, split_instagram
 
 from .brand_config import BRAND_PATH, PROJECT_ROOT
 SLIDE_SIZE = (1080, 1350)  # Instagram portrait
@@ -197,6 +197,13 @@ def instagram_slides(post_text: str, disclaimer: str) -> list[dict]:
 def linkedin_hook(post_text: str) -> str:
     """The first non-empty line of the post (the hook)."""
     return clean(next(line for line in post_text.splitlines() if line.strip()))
+
+
+def linkedin_cover_text(post_text: str) -> str:
+    """The cover headline: the post's "Cover:" line (max 6 words, checked by the hype check).
+    Older posts without one fall back to the hook."""
+    body, cover = split_cover(post_text)
+    return clean(cover) if cover else linkedin_hook(body)
 
 
 # ----------------------------------------------------------------------- layout
@@ -439,12 +446,12 @@ def render_instagram(post_path: Path, rules: Rules, brand: Brand | None = None) 
 
 
 def render_linkedin(post_path: Path, rules: Rules, brand: Brand | None = None) -> Path:
-    """linkedin_cover.png from the hook line. Refuses a post that is not ready."""
+    """linkedin_cover.png from the post's "Cover:" headline. Refuses a post that is not ready."""
     brand = brand or load_brand()
     post_path = Path(post_path)
-    hook = linkedin_hook(require_ready(post_path.read_text(encoding="utf-8"), post_path.name))
+    headline = linkedin_cover_text(require_ready(post_path.read_text(encoding="utf-8"), post_path.name))
     path = post_path.parent / cover_name(post_path)
-    render_cover(hook, brand, rules.known_numbers).save(path)
+    render_cover(headline, brand, rules.known_numbers).save(path)
     return path
 
 

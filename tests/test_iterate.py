@@ -173,8 +173,8 @@ class FeedbackLoopTests(IterateTest):
         self.assertEqual(sorted(p.name for p in ready), ["instagram_v2.md", "linkedin_v2.md"])
         changes = self.read("changes_v1_to_v2.md")
         self.assertIn('Slide 1 headline: "Her shop grew slowly" → "She kept her day job"', changes)
-        self.assertIn("## linkedin: linkedin_v1.md → linkedin_v2.md", changes)
-        self.assertIn("This is the instagram post", llm.calls[3])
+        self.assertIn("## LinkedIn: linkedin_v1.md → linkedin_v2.md", changes)
+        self.assertIn("This is the Instagram post", llm.calls[3])
 
 
 class ReviseImagesTests(IterateTest):
@@ -211,6 +211,37 @@ class RevisePostTests(IterateTest):
         with self.assertRaises(PermissionError):
             cp.revise_post(linkedin_post(), FEEDBACK, self.brief, self.kb, "linkedin", llm)
         self.assertEqual(llm.calls, [])
+
+    def test_tone_feedback_keeps_the_structure_and_the_question_on_its_own_line(self) -> None:
+        from tests.test_publish_hype_check import BODY_PARAGRAPHS, QUESTION
+
+        # The model rewrites the tone but glues the question to the last paragraph and the disclaimer to the question.
+        warmer = [p.replace("We think", "Honestly, we think") for p in BODY_PARAGRAPHS]
+        merged = "\n\n".join(["Ana sold up to 400 templates a month on Etsy.", *warmer[:-1],
+                               f"{warmer[-1]} {QUESTION} {DISCLAIMER}"]) + "\n#HR #Templates\n\nCover: She kept her day job\n"
+        llm = scripted_llm(merged)
+
+        revised = cp.revise_post(linkedin_post(), "Make the tone warmer and more personal.", self.brief, self.kb,
+                                 "linkedin", llm)
+
+        paragraphs = revised.strip().split("\n\n")
+        self.assertEqual(paragraphs[-1], "Cover: She kept her day job")  # the cover line stays last
+        paragraphs = paragraphs[:-1]
+        self.assertEqual(paragraphs[-3], QUESTION)  # the question is its own line
+        self.assertEqual(paragraphs[-2], DISCLAIMER)  # then the exact disclaimer
+        self.assertEqual(paragraphs[-1], "#HR #Templates")
+        self.assertEqual(paragraphs[-4], warmer[-1])  # the reality check is untouched
+        self.assertTrue(hc.passed(hc.check_post(revised, "linkedin", self.rules)), hc.check_post(revised, "linkedin", self.rules))
+        prompt = llm.calls[0]
+        self.assertIn("the closing question ON ITS OWN LINE", prompt)
+        self.assertIn("Keep the length between 120 and 200 words", prompt)
+        self.assertIn("hook → story → lesson → tip intro and numbered", prompt)
+
+    def test_closing_lines_guard_leaves_a_good_post_alone(self) -> None:
+        good = "Hook 1.\n\nStory.\n\nWhat would you try?\n\n" + DISCLAIMER + "\n"
+        self.assertEqual(cp.keep_closing_lines(good, DISCLAIMER), good)
+        no_disclaimer = "Hook 1.\n\nWhat would you try?\n"
+        self.assertEqual(cp.keep_closing_lines(no_disclaimer, DISCLAIMER), no_disclaimer)
 
     def test_version_labels(self) -> None:
         self.assertEqual(cp.version_label(0), "v1")

@@ -23,6 +23,7 @@ from pathlib import Path
 from . import change_summary, fact_check, hype_check, image_renderer
 from .content_pipeline import (
     FAILED_STATUS,
+    PLATFORM_NAMES,
     PLATFORMS,
     READY_STATUS,
     TEMPLATES,
@@ -481,7 +482,7 @@ def revise_round(brief_path: Path, kb: KnowledgeBase, current: dict[str, Path], 
     old_facts = {c.post: c for c in report.fact_checks}
     revisions = []
     for platform, base in current.items():
-        print(f"\n--- REVISE: {platform} ({base.name} -> v{round_no}) ---")
+        print(f"\n--- REVISE: {PLATFORM_NAMES.get(platform, platform)} ({base.name} -> v{round_no}) ---")
         base_text = base.read_text(encoding="utf-8")
 
         def write(fixes: str, previous: str, platform: str = platform, base_text: str = base_text) -> str:

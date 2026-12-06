@@ -8,6 +8,7 @@ import difflib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .content_pipeline import PLATFORM_NAMES
 from .fact_check import FactCheck
 from .hype_check import CheckResult, remove_disclaimer, split_instagram, strip_status
 
@@ -112,7 +113,7 @@ def render_changes(round_from: int, round_to: int, feedback: str, revisions: lis
     for rev in revisions:
         new_name = rev.new_path.name if rev.new_path else "(no new version)"
         status = "READY" if rev.ready else "NOT READY (stays failed; the previous version is still the ready one)"
-        lines += ["", f"## {rev.platform}: {rev.old_path.name} → {new_name}", "", f"Status: {status}", "",
+        lines += ["", f"## {PLATFORM_NAMES.get(rev.platform, rev.platform)}: {rev.old_path.name} → {new_name}", "", f"Status: {status}", "",
                   "### What changed", ""]
         if rev.new_path:
             old = rev.old_path.read_text(encoding="utf-8")

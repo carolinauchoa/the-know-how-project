@@ -219,11 +219,17 @@ def check_disclaimer(text: str, rules: Rules, where: str = "") -> CheckResult:
                                             f'Expected exactly: "{rules.disclaimer}"')
 
 
+def number_body(text: str) -> str:
+    """The post without slide labels, list markers, "Step 2:" labels, hashtags and URLs:
+    what is left are the numbers that make a claim."""
+    body = _HASHTAG.sub(" ", _LIST_MARKER.sub("", _SLIDE.sub(lambda m: m.group(2), text)))
+    return STEP_LABEL.sub(" ", _URL.sub(" ", body))
+
+
 def classify_numbers(text: str, rules: Rules) -> tuple[list[str], list[str], list[str]]:
     """(grounded, estimates, unsupported) numbers of a post, the way the numbers check sees them.
     Unsupported entries read "<number> — in: <line>"."""
-    body = _HASHTAG.sub(" ", _LIST_MARKER.sub("", _SLIDE.sub(lambda m: m.group(2), text)))
-    body = STEP_LABEL.sub(" ", _URL.sub(" ", body))
+    body = number_body(text)
     unsupported, estimates, grounded = [], [], []
     for match in _POST_NUMBER.finditer(body):
         raw = match.group(0).strip()
@@ -323,6 +329,20 @@ def sentence_count(paragraph: str) -> int:
     return len([s for s in re.split(r"(?<=[.!?])\s+", paragraph.strip()) if re.search(r"\w", s)])
 
 
+def word_count_text(count: int) -> str:
+    """'1 word', '119 words'."""
+    return f"{count} word" if count == 1 else f"{count} words"
+
+
+def length_message(count: int, low: int, high: int) -> str:
+    """'Too short: 119 words, needs at least 120' / 'Too long: 205 words, max 200' / '150 words'."""
+    if count < low:
+        return f"Too short: {word_count_text(count)}, needs at least {low}"
+    if count > high:
+        return f"Too long: {word_count_text(count)}, max {high}"
+    return word_count_text(count)
+
+
 def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
     results = []
     no_disclaimer = remove_disclaimer(text, rules.disclaimer)
@@ -333,10 +353,8 @@ def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
 
     count = len(words(no_disclaimer))
     low, high = LINKEDIN_WORDS
-    fix = f"; add at least {low - count} words" if count < low else f"; cut at least {count - high} words" \
-        if count > high else ""
     results.append(CheckResult(f"Word count {low}–{high}", low <= count <= high,
-                               f"{count} words (disclaimer and hashtags not counted){fix}"))
+                               f"{length_message(count, low, high)} (disclaimer and hashtags not counted)"))
 
     long_paras = [p for p in paragraphs(no_disclaimer) if sentence_count(p) > MAX_SENTENCES_PER_PARAGRAPH]
     results.append(CheckResult(f"Short paragraphs (max {MAX_SENTENCES_PER_PARAGRAPH} sentences)", not long_paras,
@@ -399,6 +417,47 @@ def _number_title(title: str) -> bool:
     return bool(_NUMBER_FIRST.match(cleaned)) or not re.search(r"[A-Za-z]{2,}", cleaned)
 
 
+# LinkedIn: the cover image's headline, written by the model as the post's last line ("Cover: ...").
+_COVER_LINE = re.compile(r"^[ \t]*[*_]*cover(?:\s+headline)?[*_]*[ \t]*:[*_]*[ \t]*(.*?)[*_]*[ \t]*$",
+                         re.IGNORECASE | re.MULTILINE)
+COVER_CHECK = f"Cover headline (1–{SLIDE_TITLE_MAX_WORDS} words, words only)"
+
+
+def split_cover(text: str) -> tuple[str, str]:
+    """(post without its "Cover:" line, the cover headline or '')."""
+    found = list(_COVER_LINE.finditer(text))
+    if not found:
+        return text, ""
+    line = found[-1]
+    rest = (text[: line.start()] + text[line.end():]).strip()
+    return re.sub(r"\n{3,}", "\n\n", rest) + "\n", line.group(1).strip()
+
+
+def headline_problems(title: str, rules: Rules) -> list[str]:
+    """What is wrong with a headline (slide title or LinkedIn cover), in plain words; [] if it is fine."""
+    if not title.strip():
+        return ["empty"]
+    problems = []
+    count = len(words(title))
+    if count > SLIDE_TITLE_MAX_WORDS:
+        problems.append(f"{word_count_text(count)}, max {SLIDE_TITLE_MAX_WORDS}")
+    if re.search(r"[\d$€£%]", title):
+        problems.append("has a number: headlines are words only")
+    if hits := find_banned(title, rules.vague_title_words):
+        problems.append("vague word: " + ", ".join(hits))
+    if STEP_LABEL.search(title):
+        problems.append('a step label ("Our tip, step 1:") belongs in the text, not the headline')
+    elif _label_key(title) in {_label_key(label) for label in rules.generic_title_labels} or _LABEL_PREFIX.match(title):
+        problems.append("a generic label, not a headline")
+    return problems
+
+
+def check_cover(cover: str, rules: Rules) -> CheckResult:
+    problems = headline_problems(cover, rules) if cover else ['no "Cover:" line after the post']
+    detail = f'Cover: "{cover}"' if cover else ""
+    return CheckResult(COVER_CHECK, not problems, "; ".join(filter(None, [detail, *problems])))
+
+
 def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
     results = []
     slides, caption = split_instagram(text)
@@ -407,7 +466,7 @@ def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
     results.append(CheckResult(f"Exactly {SLIDE_COUNT} slides", numbers == expected,
                                f"Found slides: {numbers}" if numbers != expected else f"{SLIDE_COUNT} slides"))
 
-    long_titles = [f"Slide {s['number']}: {s['title']} ({len(words(s['title']))} words)"
+    long_titles = [f"Slide {s['number']}: {s['title']} ({word_count_text(len(words(s['title'])))})"
                    for s in slides if not s["title"] or len(words(s["title"])) > SLIDE_TITLE_MAX_WORDS]
     results.append(CheckResult(f"Slide titles (1–{SLIDE_TITLE_MAX_WORDS} words)", bool(slides) and not long_titles,
                                "Failed: " + _quote(long_titles) if long_titles
@@ -424,6 +483,12 @@ def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
                for s in slides if _label_key(s["title"]) in labels or _LABEL_PREFIX.match(s["title"])]
     results.append(CheckResult("Slide titles: not generic labels", not generic,
                                "Label only: " + _quote(generic) if generic else "All titles are specific"))
+
+    step_titles = [f"Slide {s['number']}: {s['title']}" for s in slides if STEP_LABEL.search(s["title"])]
+    results.append(CheckResult("Slide titles: no step labels", not step_titles,
+                               "A step label is the headline: " + _quote(step_titles) + '. The headline states the '
+                               'action; "Our tip, step 1:" / "Step 2:" start the slide text' if step_titles
+                               else "No headline is a step label"))
 
     number_titles = [f"Slide {s['number']}: {s['title']}" for s in slides if _number_title(s["title"])]
     results.append(CheckResult("Slide titles: words first (no number-only or number-first)", not number_titles,
@@ -479,7 +544,7 @@ def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
     for s in slides:
         count = len(words(remove_disclaimer(s["body"], rules.disclaimer)))
         if count > SLIDE_TEXT_MAX_WORDS:
-            long_bodies.append(f"Slide {s['number']} ({count} words): {s['body'][:120]}")
+            long_bodies.append(f"Slide {s['number']} ({length_message(count, 0, SLIDE_TEXT_MAX_WORDS)}): {s['body'][:120]}")
     results.append(CheckResult(f"Slide text (max {SLIDE_TEXT_MAX_WORDS} words)", bool(slides) and not long_bodies,
                                "Too long: " + _quote(long_bodies) if long_bodies
                                else "All slides OK (disclaimer not counted)" if slides else NO_SLIDES))
@@ -496,7 +561,7 @@ def check_instagram_format(text: str, rules: Rules) -> list[CheckResult]:
     results.append(CheckResult("Caption present", bool(caption), "Caption found" if caption
                                else 'No "Caption:" line after the slides'))
     results.append(CheckResult(f"Caption length (max {CAPTION_MAX_WORDS} words)", 0 < cap_words <= CAPTION_MAX_WORDS,
-                               f"{cap_words} words (hashtags not counted)"))
+                               f"{length_message(cap_words, 1, CAPTION_MAX_WORDS)} (hashtags not counted)"))
     questions = caption.count("?")
     results.append(CheckResult("Caption has exactly one question", questions == 1, f"{questions} question mark(s)"))
     tags = hashtags(caption)
@@ -510,8 +575,10 @@ def check_post(text: str, platform: str, rules: Rules) -> list[CheckResult]:
     text = strip_status(text)
     results = [check_banned(text, rules)]
     if platform == "linkedin":
+        text, cover = split_cover(text)  # the cover headline is checked on its own, not as part of the post
         results.append(check_disclaimer(text, rules))
         results += check_linkedin_format(text, rules)
+        results.append(check_cover(cover, rules))
     elif platform == "instagram":
         results += check_instagram_format(text, rules)
     else:
