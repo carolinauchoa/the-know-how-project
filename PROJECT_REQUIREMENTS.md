@@ -1,5 +1,17 @@
 # Project Requirements
 
+> **Traceability.** Each requirement has an ID (FR-001 … FR-010). The [requirements table](#requirements)
+> links each ID to:
+>
+> - its Trello card
+> - its status
+> - where it lives in the repo
+>
+> Each requirement's acceptance criteria name the test file that checks them, or say "open" when there is no
+> test. Commit messages start with the ID (`git log --grep "FR-006"`). This convention began on 2026-12-04:
+> earlier commits (setup, PoC, the first Gradio commits) carry no ID, so use the dates in the change log to
+> find them.
+
 ## Purpose
 
 The Know-How Project turns curated source material into useful, traceable
@@ -26,9 +38,21 @@ content with the help of a language model.
 ## Kanban Links
 
 - [Project Kanban board](https://trello.com/b/7D7iVlyy/ac-pt-oct-2026project2)
-- Current project card: `[PoC] Our files + 1 request → 1 LinkedIn post vs ChatGPT`
-- Gradio demo card: tracked on the project Kanban board.
-- FR-006 content pipeline card: tracked on the project Kanban board.
+- Cards:
+  - FR-001 Project setup, repo & specs: https://trello.com/c/3Up8IjSz
+  - FR-002 Primary KB: https://trello.com/c/xoi2UDiA
+    - Playbook card: https://trello.com/c/slGZUpGA
+  - FR-003 Secondary KB: https://trello.com/c/bXQXS7Y6
+  - FR-004 Markdown ingestion & KB loader: https://trello.com/c/6DEhy685
+  - FR-005 Anti-slop prompt templates & LLM integration: https://trello.com/c/Q9FDWkJV
+  - Fix pipeline after FR-004/FR-005: https://trello.com/c/UjkxmCpG
+  - FR-006 Content pipeline: https://trello.com/c/ZLTsntfm
+  - FR-007 Uniqueness testing & docs: https://trello.com/c/yHoJHdDg
+  - FR-008 Final presentation & demo: https://trello.com/c/XGIKtApQ
+  - FR-009 Case collector: no separate card; part of FR-003 / FR-006
+  - FR-010 Gradio demo interface: https://trello.com/c/0lTtxAL6
+- Board screenshots: planning, midpoint and final, saved in `docs/kanban/`. Open: the folder does not
+  exist yet and no screenshot is saved.
 
 ## AI Agent Rules
 
@@ -43,19 +67,116 @@ content with the help of a language model.
 
 ## Requirements
 
-- Keep primary and secondary knowledge sources separate.
-- Process plain-text, Markdown, and JSON source documents.
-- Build prompts from source material and reusable templates.
-- Keep provider credentials outside version control.
-- Make model integration replaceable and easy to test.
-- Prefer transparent, reviewable generated output over unsupported claims.
+| ID | Requirement | Trello card | Status | Where in the code/repo |
+|---|---|---|---|---|
+| FR-001 | Project setup, repo & specs | [3Up8IjSz](https://trello.com/c/3Up8IjSz) | Done | `README.md`, `PROJECT_REQUIREMENTS.md`, `requirements.txt`, `.env.example`, `.gitignore`, `config/vscode_agent.json`, `tests/` |
+| FR-002 | Primary KB: brand guidelines, playbook, past content, team stories | [xoi2UDiA](https://trello.com/c/xoi2UDiA), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done; team stories still empty (open) | `knowledge_base/primary/`: `brand_guidelines.md`, `playbook.md`, `past_content/`, `team_stories.md`; `config/brand.json` |
+| FR-003 | Secondary KB: approved public case studies | [bXQXS7Y6](https://trello.com/c/bXQXS7Y6) | Done | `knowledge_base/secondary/case_studies/` (5 approved, 1 rejected) |
+| FR-004 | Markdown ingestion & KB loader (approved-only) | [6DEhy685](https://trello.com/c/6DEhy685), fix [UjkxmCpG](https://trello.com/c/UjkxmCpG) | Done | `src/knowledge_base.py`, `src/document_processor.py`, `load_approved_items` in `src/content_pipeline.py` |
+| FR-005 | Anti-slop prompt templates & LLM integration | [Q9FDWkJV](https://trello.com/c/Q9FDWkJV), fix [UjkxmCpG](https://trello.com/c/UjkxmCpG) | Done | `src/prompt_templates.py`, `templates/`, `src/llm_integration.py`, `poc.py` |
+| FR-006 | Content pipeline document → monitor → brief → publish → iterate, text + images | [ZLTsntfm](https://trello.com/c/ZLTsntfm), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done | `src/content_pipeline.py`, `src/main.py`, `src/hype_check.py`, `src/fact_check.py`, `src/image_renderer.py`, `src/change_summary.py`, `src/brand_config.py`, `assets/`, `outputs/` |
+| FR-007 | Uniqueness testing & docs | [yHoJHdDg](https://trello.com/c/yHoJHdDg) | Done; blind scoring not done | `src/compare.py`, `comparison/`, `tests/test_compare.py` |
+| FR-008 | Final presentation & demo | [XGIKtApQ](https://trello.com/c/XGIKtApQ) | Open | Demo: `src/app.py` (FR-010); evidence: `comparison/`; screenshots: `docs/kanban/` (not created yet) |
+| FR-009 | Case collector (web search → drafts → human approval) | no separate card; part of FR-003 / FR-006 | Done | `src/case_collector.py`, `run_case_collector` in `src/content_pipeline.py`, `--collect` in `src/main.py` |
+| FR-010 | Gradio demo interface | [0lTtxAL6](https://trello.com/c/0lTtxAL6) | Done | `src/app.py`, `app.py`, `tests/test_gradio_app.py` |
 
-## Initial implementation
+## FR-001 — Project setup, repo & specs
 
-The `src/` package contains the document processor, knowledge-base access,
-prompt templates, content pipeline, LLM integration boundary, and CLI entry
-point. Provider-specific implementation can be added to `llm_integration.py`.
+### Acceptance criteria
 
+- [x] The repo has `src/`, `tests/`, `templates/`, `config/` and `knowledge_base/primary/` +
+      `knowledge_base/secondary/` (first commit `acc1054`, 2026-12-03).
+- [x] `requirements.txt` lists every package the code imports: python-dotenv, markdown, openai, anthropic,
+      pytest, pillow, gradio, reportlab.
+- [x] `.env.example` lists `LLM_PROVIDER`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `PUBLISH_MODEL`.
+      `.env` is in `.gitignore`.
+- [x] `README.md` explains the PoC, how to run each step, and the uniqueness evidence. This file holds the
+      requirements, acceptance criteria, prompt log and change log.
+- [x] `pytest tests` runs without any API call (LLM mocked). On 2026-12-06: 260 passed.
+- [ ] Open: `tests/test_gradio_app.py` only runs once `gradio` is installed in the local `.venv`; on
+      2026-12-06 it failed to import there.
+
+## FR-002 — Primary KB
+
+### Acceptance criteria
+
+- [x] `brand_guidelines.md` contains:
+      - tone and audience
+      - banned words and phrases
+      - the exact disclaimer
+      - the honesty rule
+      - headline rules
+      - visual identity
+
+      The code reads the banned phrases and the disclaimer from this file; nothing is hard-coded.
+      Test: `tests/test_publish_hype_check.py` (`test_banned_phrases_read_from_brand_guidelines`,
+      `test_changing_brand_file_changes_the_rules`, `test_disclaimer_read_from_brand_guidelines`).
+- [x] `playbook.md` has `status: approved` on its first line (approved 2026-12-06). It holds 4 pillars with
+      4–6 tips each, at least 2 steps per tip, and no figures. Tests: `tests/test_story_tip.py`
+      (`PlaybookApprovalTests`, `test_real_playbook_parses_with_4_to_6_tips_per_pillar_and_no_numbers`).
+- [x] The playbook is advice, not a fact source: its numbers never ground a post. Test: `tests/test_story_tip.py`
+      (`test_playbook_is_not_a_fact_source`).
+- [x] `past_content/` holds 4 approved sample posts (`sample_01.md` … `sample_04.md`, with slide images), so
+      the model can follow our text + carousel style. Open: no test checks that they are used.
+- [x] `team_stories.md` is only for our own stories. While it holds only its instruction comment, it is
+      skipped (`has_content` in `src/knowledge_base.py`). Open: no test for this skip.
+- [ ] Open: `team_stories.md` has no story yet.
+
+## FR-003 — Secondary KB: approved public case studies
+
+### Acceptance criteria
+
+- [x] One file per person in `knowledge_base/secondary/case_studies/`, with front matter (`status`, `name`,
+      `source_url`, `collected`) and the source cited. Ana Colak Fustin appears in one file only
+      (deduplicated 2026-12-04).
+- [x] Only `status: approved` cases reach the AI. A draft's facts never reach a prompt, a brief or the numbers
+      check. Tests:
+      - `tests/test_content_pipeline.py`: `test_prompt_contains_approved_case_text`,
+        `test_draft_case_fact_becomes_not_stated`
+      - `tests/test_publish_hype_check.py`: `test_draft_case_numbers_are_not_grounded`
+      - `tests/test_compare.py`: `test_draft_case_files_are_not_a_source`
+- [x] A person checks every fact against the source before setting `status: approved`. A rejected case keeps
+      `status: rejected` (`amy-porterfield-student-unnamed.md`). This is a manual step, with a review
+      checklist in each file.
+- [x] A number in a post counts as grounded only if it appears in an approved case file or the approved brief.
+      Tests: `tests/test_publish_hype_check.py` (`test_numbers_in_kb_or_brief_pass`,
+      `test_numbers_not_in_kb_are_flagged`).
+- [x] Case-study people are told as their story, never as ours, and never shown in a photo. Test:
+      `tests/test_publish_hype_check.py` (`test_people_from_case_studies` + the visuals check).
+
+## FR-004 — Markdown ingestion & KB loader (approved-only)
+
+### Acceptance criteria
+
+- [x] `KnowledgeBase.load_collection` reads `.md`, `.txt` and `.json` files and splits Markdown into sections
+      (`parse_markdown_sections` in `src/document_processor.py`).
+- [x] It skips empty or comment-only documents and unapproved documents, each with a warning
+      ("Skipped unapproved document: …"). Test: `tests/test_story_tip.py` (`test_draft_playbook_is_not_loaded`).
+- [x] The playbook loads only when its FIRST line is `status: approved`. Any other file whose first line is a
+      status must say approved. Tests: `tests/test_story_tip.py` (`test_approved_must_be_the_first_line`,
+      `test_playbook_without_status_line_is_not_loaded`, `test_other_primary_files_keep_loading`).
+- [x] `load_approved_items` returns primary + secondary items. The brand guidelines are never a fact source.
+      Test: `tests/test_content_pipeline.py` (`test_brand_guidelines_are_not_a_fact_source`).
+- [ ] Open: no direct unit tests for `src/document_processor.py` (`parse_markdown_sections`, `chunk_text`) or
+      for loading `.txt` / `.json` files.
+
+## FR-005 — Anti-slop prompt templates & LLM integration
+
+### Acceptance criteria
+
+- [x] `templates/` holds 3 formats (`claim_vs_reality_carousel.md`, `trade_off_card.md`, `bias_breakdown.md`)
+      in the story + tip order. `build_prompt` loads them. Test: `tests/test_story_tip.py`
+      (`test_templates_follow_the_story_tip_order`).
+- [x] `ANTI_SLOP_PHRASES` and `BANNED_OPENERS` live in one place (`src/prompt_templates.py`), and the hype check
+      reads the same list. Tests: `tests/test_publish_hype_check.py` (`test_banned_phrases_read_from_brand_guidelines`,
+      `test_anti_slop_phrase_and_variants`).
+- [x] There is one disclaimer source (`brand_disclaimer`). If the guidelines have none, the pipeline stops
+      with `MissingDisclaimerError` before any LLM call. Tests: `tests/test_publish_hype_check.py`
+      (`test_missing_disclaimer_stops_with_clear_error`, `test_cli_stops_before_any_llm_call`).
+- [x] `generate_text` in `src/llm_integration.py` works with OpenAI or Anthropic. The provider comes from
+      `LLM_PROVIDER` / `--provider`, and keys come only from the environment. Tests replace it with a fake,
+      so no test calls an API.
+- [ ] Open: no test for `src/llm_integration.py` itself (provider switch, missing-key error).
 
 ## FR-006 — Content pipeline (document → monitor → brief → publish → iterate)
 
@@ -383,7 +504,7 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 
 ## FR-007 — Uniqueness comparison (our pipeline vs ChatGPT)
 
-Status: BUILT (2026-12-06). Blind scoring by hand still to do (Carolina, Tamara).
+Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06).
 
 ### Acceptance criteria
 
@@ -413,7 +534,40 @@ Status: BUILT (2026-12-06). Blind scoring by hand still to do (Carolina, Tamara)
 - [x] `comparison/STRATEGIES.md`: KB grounding, story + tip, anti-slop rules, templates, hype check, fact check,
       human approval gates, v1 → v2 iteration, each with its place in the code.
 - [x] Tests with mock files (`tests/test_compare.py`, 17 tests, no LLM).
-- [ ] Blind scoring filled in by both of us, `KEY.md` opened, result in the README "Results" section.
+- [ ] Not done (decision 2026-12-06): blind scoring by both of us. The files in `comparison/blind/` (posts X/Y,
+      `SCORING.md`, `KEY.md`) are kept in the repo, so it can still be run after the MVP. The evidence for FR-007
+      is the automatic comparison in `comparison/RESULTS.md`.
+
+## FR-008 — Final presentation & demo
+
+### Acceptance criteria
+
+- [x] A live demo runs from the project root with `python -m src.app` (FR-010) or `python -m src.main` (CLI).
+- [x] The uniqueness evidence is ready to show: `comparison/RESULTS.md`, `comparison/human_review_example.md`,
+      `comparison/STRATEGIES.md` (FR-007).
+- [ ] Open: presentation slides.
+- [ ] Open: the 3 Kanban screenshots (planning, midpoint, final) saved in `docs/kanban/`.
+- [ ] Open: the README "Results" section filled in (it still says "Fill in after the test").
+- [ ] Open: one end-to-end demo rehearsal with real API keys (brief → posts → hype check → images → v2).
+
+## FR-009 — Case collector (web search → drafts → human approval)
+
+### Acceptance criteria
+
+- [x] `python src/case_collector.py` (or `--query "…"`, repeatable; `--max`) searches the web with OpenAI
+      (`SEARCH_MODEL`, default `gpt-4.1`; needs `OPENAI_API_KEY`).
+- [x] Each case is saved as `status: draft` in `knowledge_base/secondary/case_studies/` with the following, so
+      a person can check it:
+      - `source_url`
+      - `source_cited_by_search` (whether the search actually cited the URL)
+      - `collected` date
+      - query
+      - a review checklist
+- [x] URLs already in the KB are skipped (`known_urls`).
+- [x] Drafts never reach the AI (FR-004 loader). A person sets `status: approved` or `rejected`.
+- [x] `python -m src.main --collect` runs the collector before MONITOR (`run_case_collector`).
+- [ ] Open: no tests for `src/case_collector.py`.
+
 
 ## FR-010 — Gradio demo interface
 
@@ -437,6 +591,13 @@ content pipeline; the CLI remains the primary terminal workflow.
 
 | Date | Change | Why |
 |------|--------|-----|
+| 2026-12-01/02 (date not in git; before the first commit on 2026-12-03) | Topic narrowed to "monetise what you already know": turning your know-how into a product that earns extra money. Personal finance cut. | One clear topic for the MVP, which we can ground in real public stories with numbers. |
+| 2026-12-01/02 (date not in git; before the first commit on 2026-12-03) | Phase 2 (build & launch) and Phase 3 (career growth) cut from the MVP. | Fit the two-week build; the PoC first has to prove the main idea. |
+| 2026-12-03 | Instagram carousel (7 slides + caption) added next to the LinkedIn post in the PoC. The README of `b7fe447` still listed Instagram as "later"; `76bb961` has `outputs/post_A_instagram.md`. | Test the main idea on both platforms we publish on, not only LinkedIn. |
+| 2026-12-03 | Case collector added (FR-009, `bf805d0`). It searches the web and saves each case as `status: draft`; a person checks every fact against the source and approves it. The first reviewed cases were committed 2026-12-04 (`2dfe47d`). | Find real public stories with sources faster. Search results can be wrong or uncited, so nothing reaches the AI without human approval. |
+| 2026-12-04 | HR story (Ana Colak Fustin) moved from `primary/team_stories.md` to a public case study, `secondary/case_studies/ana_colak_fustin.md` (`8e54fcd`). `team_stories.md` now holds only an instruction comment. | The prompt presents team stories as our own experience; a public person's story there would be told as ours. |
+| 2026-12-04 | Fix pipeline after FR-004/FR-005 (card UjkxmCpG; `f57d451`, `8e54fcd`): import fix, approved-only filter for case studies, Ana deduplicated, generic visuals only. | Drafts could reach the AI; Ana was in two files; visuals could suggest a photo of a real person. |
+| 2026-12-06 | Blind scoring (FR-007): not done. The blind files stay in `comparison/blind/`. | Decision 2026-12-06; the automatic comparison (`comparison/RESULTS.md`) is the FR-007 evidence. |
 | 2026-12-05 | Scope change: add a Gradio demo interface on top of the existing CLI pipeline. The demo covers the minimum flow (editable brief → human approval → LinkedIn/Instagram generation → real hype-check report → rendered images → feedback and v1/v2 comparison) while keeping the CLI. | Make the end-to-end workflow easier to demonstrate with visible human approval, post previews, slide images, and revision comparison. The UI calls the existing content, hype-check, and image-renderer functions. |
 | 2026-12-04 | Added PUBLISH (`publish_post`) and HYPE CHECK (`src/hype_check.py`), wired into `src/main.py`. | FR-006 next step. |
 | 2026-12-04 | `prompt_templates.py`: `ANTI_SLOP_PHRASES` and `BANNED_OPENERS` constants; the rendered prompt is byte-for-byte the same. | The hype check reads the same list instead of copying it. |
