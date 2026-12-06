@@ -1,6 +1,6 @@
 # "Human caught it": two true facts, one false claim
 
-**Run:** real run B, 4 December 2026 (`outputs/2026-12-04_first-sale-in-five-weeks/`)
+**Run:** real run B, 4 December 2026 (copy in [`examples/03_human-review_alex-five-weeks/`](../examples/03_human-review_alex-five-weeks/))
 **Post:** `instagram_v1b.md`, slide 1 (Instagram carousel about Alex Benjamin)
 **Source case:** `knowledge_base/secondary/case_studies/alex-benjamin.md`
 

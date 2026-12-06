@@ -76,9 +76,9 @@ content with the help of a language model.
 | FR-005 | Anti-slop prompt templates & LLM integration | [Q9FDWkJV](https://trello.com/c/Q9FDWkJV), fix [UjkxmCpG](https://trello.com/c/UjkxmCpG) | Done | `src/prompt_templates.py`, `templates/`, `src/llm_integration.py`, `poc.py` |
 | FR-006 | Content pipeline document → monitor → brief → publish → iterate, text + images | [ZLTsntfm](https://trello.com/c/ZLTsntfm), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done | `src/content_pipeline.py`, `src/main.py`, `src/hype_check.py`, `src/fact_check.py`, `src/image_renderer.py`, `src/change_summary.py`, `src/brand_config.py`, `assets/`, `outputs/` |
 | FR-007 | Uniqueness testing & docs | [yHoJHdDg](https://trello.com/c/yHoJHdDg) | Done; blind scoring not done | `src/compare.py`, `comparison/`, `tests/test_compare.py` |
-| FR-008 | Final presentation & demo | [XGIKtApQ](https://trello.com/c/XGIKtApQ) | Open | Demo: `src/app.py` (FR-010); evidence: `comparison/`; screenshots: `docs/kanban/` (not created yet) |
+| FR-008 | Final presentation & demo | [XGIKtApQ](https://trello.com/c/XGIKtApQ) | Open | Demo: `app.py` (FR-010); evidence: `comparison/`; screenshots: `docs/kanban/` (not created yet) |
 | FR-009 | Case collector (web search → drafts → human approval) | no separate card; part of FR-003 / FR-006 | Done | `src/case_collector.py`, `run_case_collector` in `src/content_pipeline.py`, `--collect` in `src/main.py` |
-| FR-010 | Gradio demo interface | [0lTtxAL6](https://trello.com/c/0lTtxAL6) | Done | `src/app.py`, `app.py`, `tests/test_gradio_app.py` |
+| FR-010 | Gradio demo interface | [0lTtxAL6](https://trello.com/c/0lTtxAL6) | Done | `app.py`, `tests/test_gradio_app.py` |
 
 ## FR-001 — Project setup, repo & specs
 
@@ -92,9 +92,10 @@ content with the help of a language model.
       `.env` is in `.gitignore`.
 - [x] `README.md` explains the PoC, how to run each step, and the uniqueness evidence. This file holds the
       requirements, acceptance criteria, prompt log and change log.
-- [x] `pytest tests` runs without any API call (LLM mocked). On 2026-12-06: 260 passed.
-- [ ] Open: `tests/test_gradio_app.py` only runs once `gradio` is installed in the local `.venv`; on
-      2026-12-06 it failed to import there.
+- [x] `pytest tests` runs without any API call (LLM mocked). On 2026-12-06, after `pip install -r requirements.txt`:
+      264 passed, including `tests/test_gradio_app.py`.
+- [x] Generated runs are not tracked: `outputs/` is in `.gitignore`; three curated runs + the PoC posts are in
+      `examples/`. The CLI and the Gradio app work without `outputs/` (checked in a clean copy, 2026-12-06).
 
 ## FR-002 — Primary KB
 
@@ -542,12 +543,12 @@ Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06
 
 ### Acceptance criteria
 
-- [x] A live demo runs from the project root with `python -m src.app` (FR-010) or `python -m src.main` (CLI).
+- [x] A live demo runs from the project root with `python app.py` (FR-010) or `python -m src.main` (CLI).
 - [x] The uniqueness evidence is ready to show: `comparison/RESULTS.md`, `comparison/human_review_example.md`,
       `comparison/STRATEGIES.md` (FR-007).
 - [ ] Open: presentation slides.
 - [ ] Open: the 3 Kanban screenshots (planning, midpoint, final) saved in `docs/kanban/`.
-- [ ] Open: the README "Results" section filled in (it still says "Fill in after the test").
+- [x] The README "Results" section filled in with the PoC outcome and the final comparison (2026-12-06).
 - [ ] Open: one end-to-end demo rehearsal with real API keys (brief → posts → hype check → images → v2).
 
 ## FR-009 — Case collector (web search → drafts → human approval)
@@ -576,7 +577,7 @@ content pipeline; the CLI remains the primary terminal workflow.
 
 ### Acceptance criteria
 
-- [x] Launches with `python -m src.app` from the project root.
+- [x] Launches with `python app.py` from the project root.
 - [x] Brief tab creates an editable brief and requires explicit human approval.
 - [x] Only an approved brief can be sent to `publish_post`.
 - [x] Post tab shows LinkedIn and Instagram outputs side by side.
@@ -641,3 +642,5 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-05 | Real run M (`understanding-pricing-for-your-product`, `--platform both`, `PUBLISH_MODEL=gpt-4o`, KB copy with the playbook approved). Rotation: Find it 1 / Package it 1 / Price it 0 / Reality check 1 → Price it first. Brief: Alex, "Money earned: $2,000 revenue per month", Price it → "Price the problem, then check your time". LinkedIn v1 PASS (11 checks), fact check clean. Instagram v1 / v1b / v1c FAIL: "Each number at most once per slide" every time (slide 1 headline "He earned $2,000 a month" + the same number in the text); v1 also had a banned phrase. Quit after one regenerate: Instagram NOT READY, no slides. | The words-first check only catches a number at the start; a number in the middle of a headline still repeated → fix above. |
 | 2026-12-05 | Real run N after the fix (`ana-s-template-success`, `--platform both`, same setup). Brief: Ana Colak Fustin, "Sales: Up to 400 templates a month", Reality check → "Count the work nobody posts about". LinkedIn v1 PASS (11) and Instagram v1 PASS (20) on the first try, both fact checks clean; 7 slides + `linkedin_cover.png`. All 7 headlines are words ("Nobody mentions the SEO part.", "A slow start", … "What would you simplify first?"); slide 1 text "Ana sold up to 400 resume templates a month." matches the case file. For human review: slide 1 headline is the prompt's own style example word for word (it fits Ana's case: she had to learn SEO); LinkedIn "Her work was so successful" is a judgement, not in the case. 243 tests pass. | Fix confirmed on a real run. |
 | 2026-12-06 | FR-007 uniqueness comparison: `src/compare.py`, `comparison/` (inputs, RESULTS.md, blind scoring files, human review example, strategies), `tests/test_compare.py`; README "Uniqueness evidence". `hype_check.py`: `classify_numbers` and `income_promise_sentences` split out (no behaviour change). | Show with the same checks, side by side, how our pipeline's posts differ from ChatGPT's with no extra information; prepare the blind human scoring. |
+| 2026-12-06 | Final README and repo clean-up (FR-007). README restructured for a first-time reader in 13 sections: what it is, how it works (diagram with human gates, hype check and fact check), quick start, run it (CLI + Gradio), knowledge base, structure, uniqueness evidence, tests, API costs, VS Code agent, PoC history + results, limitations, team. New `examples/` with `00_poc_post_A`, `01_clean-pass_ana` (run N), `02_fail-then-fix_ana-audience` (run K), `03_human-review_alex-five-weeks` (run B) and a README. New `docs/kanban/README.md` for the 3 board screenshots. `.gitignore`: `outputs/`, `.venv*/`. `comparison/human_review_example.md` points at `examples/`. Installed `requirements.txt` in `.venv` (gradio was missing): 264 tests pass. Proposed, waiting for approval: untrack `outputs/` (`git rm -r --cached`), remove `PoC.ipynb` (older one-cell LinkedIn-only PoC, reads a file deleted on 2026-12-04), keep one Gradio entry point. | A first-time reader can understand, install and run the project from the README. The repo holds curated evidence instead of every generated run. |
+| 2026-12-06 | Clean-up approved and done: `outputs/` untracked (`git rm -r --cached`, 233 files, still on disk), `PoC.ipynb` removed, `src/app.py` wrapper removed. Gradio starts with `python app.py` (FR-010 criterion, FR-008 and the requirements table updated). | One entry point per tool; the notebook was an outdated duplicate of `poc.py` that no longer ran. |
