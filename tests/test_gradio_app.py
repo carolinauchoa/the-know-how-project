@@ -649,3 +649,12 @@ def test_create_then_approve_button_labels_and_state(monkeypatch, tmp_path: Path
 
     # Editing the brief again re-enables the button.
     assert app.brief_edited() == {"__type__": "update", "value": "Approve brief", "interactive": True}
+
+
+def test_posts_are_written_with_publish_model(monkeypatch):
+    """Like the CLI, the app writes posts with PUBLISH_MODEL (gpt-4o-mini alone fails length and slide titles)."""
+    monkeypatch.setenv("PUBLISH_MODEL", "gpt-4o")
+    assert app._post_generator("gpt-4o-mini").keywords["model"] == "gpt-4o"
+    assert app._generator("gpt-4o-mini").keywords["model"] == "gpt-4o-mini"  # the brief keeps the Advanced model
+    monkeypatch.setenv("PUBLISH_MODEL", "")
+    assert app._post_generator("gpt-4o-mini").keywords["model"] == "gpt-4o-mini"

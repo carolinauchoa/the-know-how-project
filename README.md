@@ -60,7 +60,7 @@ Settings in `.env`:
 |---|---|---|
 | `OPENAI_API_KEY` | pipeline (default provider), Gradio, case collector | Needed for every LLM step with `--provider openai` (the default) and always for the case collector |
 | `ANTHROPIC_API_KEY` | `--provider anthropic`, `poc.py` | Only if you use Anthropic |
-| `PUBLISH_MODEL` | `src.main` PUBLISH step only | Model that writes the posts (we used `gpt-4o`; the example file says `gpt-4o-mini`). Other steps use `--model` |
+| `PUBLISH_MODEL` | PUBLISH step only (`src.main` and the app: posts, revisions, Fix automatically) | Model that writes the posts (we used `gpt-4o`; the example file says `gpt-4o-mini`). Other steps use `--model` |
 | `SEARCH_MODEL` | case collector | Web-search model (default `gpt-4.1`); not in `.env.example`, add it to change the default |
 | `LLM_PROVIDER`, `LLM_MODEL` | `poc.py` only | Provider and model for the original PoC script |
 

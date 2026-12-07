@@ -37,7 +37,7 @@ from src.hype_check import (LINKEDIN_WORDS, check_post, fix_instructions, length
                             render_report, split_cover, split_instagram, strip_status, word_count_text, words)
 from src.image_renderer import render_post
 from src.knowledge_base import KnowledgeBase
-from src.main import length_fix_instruction, length_problem
+from src.main import length_fix_instruction, length_problem, publish_model
 from src.prompt_templates import brand_disclaimer
 from src.llm_integration import generate_text
 
@@ -535,6 +535,12 @@ def _generator(model: str):
     return partial(generate_text, model=model.strip() or "gpt-4o-mini")
 
 
+def _post_generator(model: str):
+    """The model that writes the posts: PUBLISH_MODEL from .env (like the CLI), else the Advanced model.
+    gpt-4o-mini alone keeps writing LinkedIn posts under 120 words and step labels as slide headlines."""
+    return _generator(publish_model(model))
+
+
 def save_generated(text: str, brief_path: str, platform: str, label: str) -> str:
     """Save a generated draft beside its approved brief for download."""
     folder = Path(brief_path).parent
@@ -855,7 +861,7 @@ def generate_posts(brief: str, path: str, platform: str, model: str):
         raise gr.Error("Create and approve a brief before generating content.")
 
     try:
-        generator = _generator(model)
+        generator = _post_generator(model)
         state = _copy_state({})
         downloads, pending = [], []
         for selected in platforms_for(platform):
@@ -982,7 +988,7 @@ def revise_content(feedback: str, path: str, platform: str, model: str, drafts: 
 
     try:
         brief = Path(path).read_text(encoding="utf-8")
-        generator = _generator(model)
+        generator = _post_generator(model)
         downloads, pending = [], []
         for selected in [item for item in platforms_for(platform) if item in state["current"]]:
             base = state["current"][selected]
@@ -1015,7 +1021,7 @@ def fix_automatically(path: str, model: str, drafts: dict):
         raise gr.Error("Nothing to fix: every version passed the hype check.")
     try:
         brief = Path(path).read_text(encoding="utf-8")
-        generator = _generator(model)
+        generator = _post_generator(model)
         downloads, still = [], []
         for selected in state["pending"]:
             versions = state["history"][selected]
