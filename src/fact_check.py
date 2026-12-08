@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .content_pipeline import is_fact_source, load_approved_items, story_items
+from .content_pipeline import TIP_POST, is_fact_source, load_approved_items, post_type, story_items
 from .hype_check import (NUMBER_WORDS, STEP_LABEL, number_matches, remove_disclaimer, sentences,
                          split_instagram, strip_status, tip_steps)
 from .knowledge_base import KnowledgeBase
@@ -115,7 +115,10 @@ def parse_answer(text: str) -> list[dict] | None:
 
 def run_fact_check(post_name: str, post_text: str, brief_text: str, kb: KnowledgeBase,
                    generate: Generator, disclaimer: str = "") -> FactCheck:
-    """One LLM call; lists the sentences with numbers that are NOT supported as written."""
+    """One LLM call; lists the sentences with numbers that are NOT supported as written.
+    A tip-only post has no case to check against (the hype check already refuses any number): no call."""
+    if post_type(brief_text) == TIP_POST:
+        return FactCheck(post_name, [])
     numbered = sentences_with_numbers(post_text, disclaimer)
     result = FactCheck(post_name, numbered)
     if not numbered:

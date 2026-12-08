@@ -22,7 +22,13 @@ from src.content_pipeline import (
     find_item,
     is_fact_source,
     PLATFORM_NAMES,
+    STORY_POST,
+    TIP_POST,
     load_approved_items,
+    pillar_history,
+    post_type,
+    suggest_tip_topics,
+    tip_history,
     platforms_for,
     publish_post,
     revise_post,
@@ -666,8 +672,18 @@ def brief_rationale(brief: str) -> str:
     """Explain the strategic choices made in the brief."""
     if not brief.strip():
         return ""
+    if post_type(brief) == TIP_POST:
+        return (
+            "### Why this brief was created\n\n"
+            "- **Post type:** Tip only: our advice from the playbook, no story and no numbers\n"
+            f"- **Audience:** {brief_field(brief, 'Persona / audience') or 'Not stated'}\n"
+            f"- **Angle:** {brief_field(brief, 'Angle') or 'Not stated'}\n"
+            f"- **Pillar:** {brief_field(brief, 'Pillar') or 'Not stated'}\n"
+            f"- **Tip:** {brief_field(brief, 'Tip') or 'Not stated'} (`primary/playbook.md`)"
+        )
     return (
         "### Why this brief was created\n\n"
+        "- **Post type:** Story + tip: a real story from an approved case, then our tip\n"
         f"- **Audience:** {brief_field(brief, 'Persona / audience') or 'Not stated'}\n"
         f"- **Angle:** {brief_field(brief, 'Angle') or 'Not stated'}\n"
         f"- **Key fact:** {brief_field(brief, 'Key fact') or 'Not stated'}\n"
@@ -839,8 +855,28 @@ def export_pdf(linkedin: str, instagram: str, path: str, platform: str):
         raise gr.Error("PDF export needs reportlab. Run: pip install -r requirements.txt") from exc
 
 
-def make_brief(topic: str, tone: str, audience: str, goal: str, platform: str, template: str, model: str):
-    """Create and save a draft brief, returning its text and path."""
+def next_tip_topic() -> dict | None:
+    """The least-used playbook tip (pillar rotation first), for a tip-only post with no topic typed."""
+    topics = suggest_tip_topics(KB, count=1, history=pillar_history(), tips_used=tip_history())
+    return topics[0] if topics else None
+
+
+def make_brief(topic: str, tone: str, audience: str, goal: str, platform: str, template: str, model: str,
+               kind: str = STORY_POST):
+    """Create and save a draft brief, returning its text and path.
+    kind 'tip': a tip-only brief; with no topic typed, the least-used playbook tip is used."""
+    if kind == TIP_POST and not topic.strip():
+        try:
+            suggestion = next_tip_topic()
+            if not suggestion:
+                raise gr.Error("The playbook has no tips yet.")
+            brief = create_brief(suggestion, KB, template, platform, generate=_generator(model), kind=TIP_POST)
+            path = save_brief(brief, suggestion["title"])
+            return brief, str(path), "Draft created. Review it, then click Approve brief.", brief_rationale(brief)
+        except gr.Error:
+            raise
+        except Exception as exc:
+            raise gr.Error(str(exc)) from exc
     if not topic.strip():
         raise gr.Error("Enter a content topic first.")
 
@@ -857,6 +893,7 @@ def make_brief(topic: str, tone: str, audience: str, goal: str, platform: str, t
             template,
             platform,
             generate=_generator(model),
+            kind=kind,
         )
         path = save_brief(brief, topic.strip())
         return brief, str(path), "Draft created. Review it, then click Approve brief.", brief_rationale(brief)
@@ -1128,6 +1165,20 @@ TEMPLATE_CHOICES = [
     ("Bias breakdown — the blind spot in the story, and how to check it", "bias_breakdown"),
 ]
 PLATFORM_CHOICES = [("LinkedIn", "linkedin"), ("Instagram", "instagram"), ("Both", "both")]
+POST_TYPE_CHOICES = [
+    ("Story + tip — a real story from an approved case, then our tip", STORY_POST),
+    ("Tip only — one tip from our playbook, no story", TIP_POST),
+]
+TOPIC_PLACEHOLDERS = {
+    STORY_POST: "Example: What HR professionals can package from their experience",
+    TIP_POST: "Optional: leave empty to use the next playbook tip, or describe the tip you want",
+}
+
+
+def post_type_changed(kind: str):
+    """Tip only: the topic is optional and the story formats do not apply."""
+    return (gr.update(placeholder=TOPIC_PLACEHOLDERS.get(kind, TOPIC_PLACEHOLDERS[STORY_POST])),
+            gr.update(visible=kind != TIP_POST))
 DEMO_IDEAS = [
     "How HR professionals can turn repeated workplace questions into a useful product",
     "What a slow first sale teaches us about creating a simple digital product",
@@ -1160,6 +1211,8 @@ PLAIN_REASONS = [
     ("Banned phrases", "Uses a word or phrase we never use"),
     ("Disclaimer", "The disclaimer is missing or not word for word"),
     ("Hook line has a number", "The first line needs a real number from the story"),
+    ("No numbers (tip-only post)", "A tip-only post has no story, so it cannot use numbers"),
+    ("No real people (tip-only post)", "A tip-only post names a real person; use a story post for that"),
     ("Word count", "Length"),
     ("Short paragraphs", "A paragraph has more than 3 sentences"),
     ("Hashtags", "Too many hashtags"),
@@ -1370,9 +1423,9 @@ def brief_edited():
     return gr.update(value="Approve brief", interactive=True)
 
 
-def ui_make_brief(topic, tone, audience, goal, platform, template, model):
+def ui_make_brief(topic, tone, audience, goal, platform, template, model, kind=STORY_POST):
     """Create the brief; a new brief locks Post and Feedback again."""
-    brief, path, _, rationale = make_brief(topic, tone, audience, goal, platform, template, model)
+    brief, path, _, rationale = make_brief(topic, tone, audience, goal, platform, template, model, kind)
     progress = dict(NEW_PROGRESS)
     return (brief, path, "Draft brief ready. Read it, edit it if needed, then approve it.", rationale,
             gr.update(visible=False), *step_view(progress, "brief"), progress)
@@ -1532,7 +1585,7 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
             "<div id='hero'>"
             "<div class='eyebrow'>The Know How · Content studio</div>"
             "<h1>Helping professionals grow what they know.</h1>"
-            "<p>Create LinkedIn posts and Instagram carousels from approved real stories and our playbook, with a human check at every step.</p>"
+            "<p>Create LinkedIn posts and Instagram carousels from approved real stories and our playbook tips, with a human check at every step.</p>"
             "</div>"
         )
 
@@ -1564,6 +1617,7 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
                     gr.Markdown("**Try a demo idea**", elem_classes="workflow-note")
                     with gr.Row():
                         idea_buttons = [gr.Button(idea, elem_classes="idea-chip", size="sm") for idea in DEMO_IDEAS]
+                    post_kind = gr.Radio(choices=POST_TYPE_CHOICES, value=STORY_POST, label="Post type")
                     with gr.Row():
                         platform = gr.Radio(choices=PLATFORM_CHOICES, value="linkedin", label="Platform")
                     template = gr.Radio(choices=TEMPLATE_CHOICES, value="trade_off_card", label="Post format")
@@ -1672,6 +1726,7 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
     for idea_button, idea in zip(idea_buttons, DEMO_IDEAS):
         idea_button.click(lambda text=idea: text, outputs=topic)
     refresh_sources.click(refresh_sources_panel, outputs=[sources_accordion, sources])
+    post_kind.change(post_type_changed, inputs=post_kind, outputs=[topic, template])
 
     # Long actions: loading label + disabled button while running, restored afterwards (also after an error).
     # Every action runs through run_action: a real error shows the error panel + Try again, never a traceback.
@@ -1681,7 +1736,7 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
     feedback_outputs = [*post_outputs, post_badge, revise_status, revise_badge, fix_button, accept_button,
                         ig_fix_button, ig_accept_button, *step_outputs, progress]
     ACTIONS.update({
-        "brief": (ui_make_brief, [topic, tone, audience, goal, platform, template, model], brief_outputs),
+        "brief": (ui_make_brief, [topic, tone, audience, goal, platform, template, model, post_kind], brief_outputs),
         "approve": (ui_approve, [brief, brief_path, progress], brief_outputs),
         "post": (ui_generate, [brief, brief_path, platform, model, progress, fact_check_box], post_step_outputs),
         "fix_post": (ui_post_fix, [brief_path, model, generated_state, progress, fact_check_box], post_step_outputs),

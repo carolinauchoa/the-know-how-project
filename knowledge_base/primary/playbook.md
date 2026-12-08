@@ -12,8 +12,9 @@ NOTES FOR EDITING (approved December 2026):
 - The pipeline only uses this file when the FIRST line says: status: approved
 -->
 
-How we use this playbook: every post tells one real story from an approved case and then gives
-one practical tip from here. The story belongs to the person in the case. The tip is ours.
+How we use this playbook: a post either tells one real story from an approved case and then gives
+one practical tip from here (story + tip), or explains one tip from here on its own (tip only: no
+story, no numbers, no people). The story belongs to the person in the case. The tip is ours.
 
 ## Find it
 

@@ -6,10 +6,13 @@
 The Know How is a personal brand that helps professionals grow with what they already know. This project is an
 AI content creator for its MVP topic: turning your know-how into a small product that earns extra money.
 
-Every post is a **story + practical tip**:
+There are two post types:
 
-- **The story:** one real, sourced story from an approved case study, credited to that person.
-- **The tip:** one practical tip from our own playbook.
+- **Story + tip** (default): one real, sourced story from an approved case study, credited to that person,
+  then one practical tip from our own playbook.
+- **Tip only:** one tip from our playbook on its own: hook → problem → why it matters → steps → reality check →
+  question. No story, no numbers, no real or invented people. The code picks the least-used tip, so every tip in
+  the playbook gets its turn.
 
 Each run writes a **LinkedIn post** and a **7-slide Instagram carousel** (with rendered images). Every post is
 checked against our brand rules and needs a person's approval before it is used.
@@ -79,6 +82,7 @@ python -m src.main --brief outputs/<run>/brief.md   # publish an already approve
 | `--platform linkedin\|instagram\|both` | default `both` |
 | `--template NAME` | `claim_vs_reality`, `trade_off_card` or `bias_breakdown` (default: the suggested one) |
 | `--pillar "Price it"` | force one playbook pillar (default: prefer the least-used pillars in past runs) |
+| `--type tip` | tip-only posts: suggests the 3 least-used playbook tips (no AI call), no story (default `story`) |
 | `--collect` | look for new case studies first (saved as drafts) |
 | `--no-images`, `--no-fact-check`, `--no-iterate` | skip images, the AI fact check, or the feedback question |
 | `--provider openai\|anthropic`, `--model NAME` | LLM for every step (default `openai` / `gpt-4o-mini`); `PUBLISH_MODEL` overrides PUBLISH |
@@ -112,7 +116,8 @@ python app.py                      # then open the URL it prints, usually http:/
 
 It has a step bar with three steps:
 
-1. **Brief:** enter a topic, edit the brief, approve it.
+1. **Brief:** choose the post type (Story + tip, or Tip only), enter a topic (optional for Tip only: empty
+   uses the next playbook tip), edit the brief, approve it.
 2. **Post:** generate LinkedIn and Instagram posts (with `PUBLISH_MODEL`), see the hype-check result, the cover
    and the 7 slides. A failing post gets one automatic retry, then [Fix automatically] / [Accept anyway].
 3. **Feedback:** write feedback, get v2 and a v1/v2 comparison.

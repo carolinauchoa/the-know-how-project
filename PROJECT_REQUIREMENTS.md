@@ -488,6 +488,24 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
       a failing v2 not marked ready (one retry only); multiple rounds create v2, v3; images in `slides_v2/` and
       `linkedin_cover_v2.png`; story switch for the fact check; change summary contents.
 
+### Acceptance criteria — Second post type: TIP ONLY (2026-12-08)
+
+- [x] Two post types, chosen per run: **Story + tip** (default, unchanged) and **Tip only** (one playbook tip, no
+      story). The brief's `- **Post type:** tip` line marks a tip-only brief; older briefs count as story + tip.
+- [x] MONITOR for tips without an LLM call (`suggest_tip_topics`): least-used pillar first (`pillar_history`), then
+      the least-used tip in it (`tip_history`, approved briefs of both types), one tip per pillar.
+- [x] Free-text topic + Tip only: a tip whose title matches is used directly; otherwise one LLM call picks the tip.
+- [x] Tip brief (`render_tip_brief`, no LLM): pillar, tip, its steps, angle from the pillar's "Use this pillar for"
+      line, key fact / source "not stated", rules: no story, no invented people, no numbers.
+- [x] PUBLISH prompt for tip posts (`_tip_publish_prompt`): only brand guidelines + playbook are sent (no case files,
+      no past posts), structure Hook → Problem → Why it matters → Tip steps → Reality check → Question + disclaimer;
+      Instagram: same 7 slide positions, no proof lines. ITERATE keeps the tip structure and refuses to add a story.
+- [x] Hype check for tip posts: "No numbers (tip-only post)" (any number fails, also from the KB or as an estimate),
+      "No real people (tip-only post)", no hook-number check. Story posts keep every check. No fact-check call.
+- [x] CLI `--type tip`; app: "Post type" radio, empty topic uses the next tip, the story formats are hidden.
+- [x] Tests: `tests/test_tip_only.py` (22 tests, LLM mocked). Real run (gpt-4o): "Package it / Turn what you do
+      into steps", LinkedIn and Instagram PASS on the first try, slides rendered.
+
 ## Prompt tracking log
 
 The prompt log covers the build steps up to the FR-007 comparison (2026-12-06). Later work (README, clean-up,
@@ -680,3 +698,4 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-08 | Team stories (`team_stories.md`) and the blind human scoring (FR-007) moved to "Out of Scope for the MVP". The file, its skip logic and `comparison/blind/` stay in the repo. | Every post uses an approved public case; the automatic comparison in `comparison/RESULTS.md` is the FR-007 evidence. |
 | 2026-12-08 | Requirements reviewed against the repo: playbook described as approved in FR-006, FR-010 criteria describe the step bar and the current Post / Feedback steps, test count 323, FR-006 location points at `examples/`, change log sorted by date, presentation slides ticked (FR-008). README: step bar, app retry, test count. | The document had fallen behind the code. |
 | 2026-12-08 | Test gaps closed: `tests/test_document_processor.py` (18), `tests/test_llm_integration.py` (10), `tests/test_case_collector.py` (14), all without API calls. FR-010: the app runs the AI fact check on every ready or accepted post (`fact_check_section`, `fact_badges`, "AI fact check" checkbox under Advanced), with a guard fixture so no app test reaches the real LLM (8 new tests). `docs/DEMO_REHEARSAL.md`: checklist for the FR-008 rehearsal. 373 tests pass. | Close the open test items and the app's missing fact check before the demo; make the rehearsal repeatable. |
+| 2026-12-08 | Second post type **Tip only** next to Story + tip (FR-006, FR-010): one playbook tip, no story, no numbers, no people; least-used tip chosen by the code; own prompt (no case files) and hype-check rules; CLI `--type tip`, app "Post type". Playbook intro updated. 22 new tests: 395 pass. | Every post used a real story, so playbook tips that fit no case were never used; tip-only posts give our advice on its own while keeping the brand rules. |

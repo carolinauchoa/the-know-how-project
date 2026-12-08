@@ -4,10 +4,13 @@ Implemented here: MONITOR (suggest_topics), BRIEF (create_brief + approval),
 PUBLISH (publish_post) and ITERATE (revise_post). The hype check lives in src/hype_check.py,
 images in src/image_renderer.py.
 
-Content model: STORY + PRACTICAL TIP. Every post tells one real story from an approved case
-(someone else's story, their facts only) and gives one practical tip from our playbook
-(knowledge_base/primary/playbook.md, our advice): Hook -> Lesson -> Tip -> Reality check ->
-Question + disclaimer.
+Content model, two post types (the brief's "Post type" line):
+- STORY + PRACTICAL TIP (default, "story"): one real story from an approved case (someone else's
+  story, their facts only) and one practical tip from our playbook (knowledge_base/primary/playbook.md,
+  our advice): Hook -> Lesson -> Tip -> Reality check -> Question + disclaimer.
+- TIP ONLY ("tip"): one playbook tip on its own, no story: Hook -> Problem -> Why it matters -> Tip ->
+  Reality check -> Question + disclaimer. No numbers, no real or invented people; the code picks the
+  least-used tip (no LLM call).
 """
 
 import json
@@ -47,6 +50,9 @@ RULES_FILES = ("brand_guidelines", "playbook")
 STYLE_ONLY = ("primary/past_content/",)
 PLAYBOOK_FILE = "playbook.md"
 PILLARS = ("Find it", "Package it", "Price it", "Reality check")
+STORY_POST, TIP_POST = "story", "tip"
+POST_TYPES = (STORY_POST, TIP_POST)
+POST_TYPE_NAMES = {STORY_POST: "Story + tip", TIP_POST: "Tip only"}
 PLATFORM_NAMES = {"linkedin": "LinkedIn", "instagram": "Instagram", "both": "LinkedIn and Instagram"}
 
 
@@ -231,6 +237,25 @@ def playbook_tips(items: list[dict]) -> dict[str, list[dict]]:
     return {p: [t for t in ts if t["steps"]] for p, ts in tips.items() if any(t["steps"] for t in ts)}
 
 
+_PILLAR_PURPOSE = re.compile(r"^use this pillar for:\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def pillar_purposes(items: list[dict]) -> dict[str, str]:
+    """{pillar: "spotting the know-how you already have ..."} from the playbook's
+    "Use this pillar for:" lines; {} if there is no approved playbook."""
+    item = playbook_item(items)
+    if not item:
+        return {}
+    purposes: dict[str, str] = {}
+    pillar = None
+    for line in re.sub(r"<!--.*?-->", "", item["text"], flags=re.DOTALL).splitlines():
+        if (heading := _PILLAR_HEADING.match(line)) and not line.startswith("###"):
+            pillar = canonical_pillar(heading.group(1))
+        elif pillar and (purpose := _PILLAR_PURPOSE.match(line.strip())):
+            purposes[pillar] = purpose.group(1).rstrip(".")
+    return purposes
+
+
 def canonical_pillar(name: str) -> str | None:
     """'find it', 'Find It' -> 'Find it'; None if it is not one of the 4 pillars."""
     wanted = _normalise(name)
@@ -400,6 +425,18 @@ def pillar_history(root: Path | None = None) -> dict[str, int]:
     return counts
 
 
+def tip_history(root: Path | None = None) -> dict[str, int]:
+    """How often each tip title was used (both post types): the `- **Tip:**` line of every APPROVED
+    brief.md under `root` (default: outputs/). Keys are normalised titles; unused tips are missing."""
+    counts: dict[str, int] = {}
+    for brief in sorted(Path(root or OUTPUT_ROOT).glob("*/brief.md")):
+        text = brief.read_text(encoding="utf-8")
+        tip = brief_field(text, "Tip")
+        if text.lstrip().startswith(APPROVED_STATUS) and tip and tip != NOT_STATED:
+            counts[_normalise(tip)] = counts.get(_normalise(tip), 0) + 1
+    return counts
+
+
 def preferred_pillars(history: dict[str, int] | None, count: int, forced: str | None = None) -> list[str]:
     """The pillars this run's topics should use, least used first.
     - forced (--pillar): only that pillar;
@@ -515,6 +552,75 @@ def suggest_topics(kb: KnowledgeBase, generate: Generator = generate_text, count
     topics = _by_history(vary_pillars(topics, items, generate, wanted, forced), history)
     phrases = all_banned_phrases(items)
     return [check_topic_banned(topic, phrases, generate) for topic in topics]
+
+
+def tip_topic(pillar: str, tip: dict, items: list[dict], title: str = "", angle: str = "") -> dict:
+    """A TIP-ONLY topic: one playbook tip, no case (key fact and source are 'not stated')."""
+    purpose = pillar_purposes(items).get(pillar, "")
+    return {"title": title or tip["title"], "post_type": TIP_POST, "pillar": pillar, "tip": tip["title"],
+            "angle": angle or (f"Our tip for {purpose}" if purpose else f"Our tip: {tip['title']}"),
+            "key_fact": NOT_STATED, "source": NOT_STATED, "template": TEMPLATES[0]}
+
+
+def suggest_tip_topics(kb: KnowledgeBase, count: int = 3, history: dict[str, int] | None = None,
+                       tips_used: dict[str, int] | None = None, pillar: str | None = None) -> list[dict]:
+    """MONITOR for TIP-ONLY posts, no LLM call: the `count` least-used playbook tips.
+    Least-used pillar first (`history`, see `pillar_history`), then the least-used tip in it
+    (`tips_used`, see `tip_history`), one tip per pillar while pillars are left; playbook order
+    breaks ties. `pillar` keeps every topic in that pillar."""
+    items = load_approved_items(kb)
+    tips = require_playbook(items)
+    forced = canonical_pillar(pillar) if pillar else None
+    if pillar and not forced:
+        raise ValueError(f"Unknown pillar: {pillar}. Choose from {list(PILLARS)}.")
+    history, tips_used = history or {}, tips_used or {}
+    pillars = [forced] if forced else sorted((p for p in PILLARS if p in tips), key=lambda p: history.get(p, 0))
+    queues = {p: sorted(tips.get(p, []), key=lambda t: tips_used.get(_normalise(t["title"]), 0)) for p in pillars}
+    picked: list[dict] = []
+    while len(picked) < count and any(queues.values()):
+        for p in pillars:  # one tip per pillar per round
+            if queues[p] and len(picked) < count:
+                picked.append(tip_topic(p, queues[p].pop(0), items))
+    return picked
+
+
+def _tip_choice_prompt(topic: str, items: list[dict]) -> str:
+    listed = "\n".join(f'- {p}: ' + "; ".join(f'"{t["title"]}"' for t in ts) for p, ts in playbook_tips(items).items())
+    return f"""Pick the ONE playbook tip that best fits this topic for a tip-only post (no story).
+
+## Topic
+{topic}
+
+## Pillars and their tips (playbook)
+{listed}
+
+Answer with ONLY a JSON list holding one object:
+[{{"pillar": one of {list(PILLARS)}, "tip": "exact tip title"}}]"""
+
+
+def resolve_tip_topic(topic: str | dict, items: list[dict], generate: Generator) -> dict:
+    """A TIP-ONLY topic from a suggestion, or from free text: a tip whose title matches the text,
+    else one LLM call to pick the pillar and tip. 'not stated' if no tip fits."""
+    tips = playbook_tips(items)
+    if isinstance(topic, dict):
+        pillar = canonical_pillar(str(topic.get("pillar") or ""))
+        tip = find_tip(tips, pillar or "", str(topic.get("tip") or "")) if pillar else None
+        title = str(topic.get("title") or "")
+    else:
+        title = topic.strip()
+        first_line = title.splitlines()[0] if title else ""
+        pillar, tip = next(((p, t) for p in tips if (t := find_tip(tips, p, first_line))), (None, None))
+        if not tip:
+            raw = parse_json_list(generate(_tip_choice_prompt(title, items)))
+            pillar = canonical_pillar(str((raw[0] if raw else {}).get("pillar") or ""))
+            tip = find_tip(tips, pillar or "", str((raw[0] if raw else {}).get("tip") or "")) if pillar else None
+    if not tip:
+        return {**tip_topic(NOT_STATED, {"title": NOT_STATED}, items, title=title), "pillar": NOT_STATED,
+                "angle": NOT_STATED}
+    angle = title.splitlines()[0] if title and not isinstance(topic, dict) else ""
+    return {**tip_topic(pillar, tip, items, title=title, angle=angle),
+            **{k: topic[k] for k in ("banned_checked", "warning", "original_title")
+               if isinstance(topic, dict) and k in topic}}
 
 
 def run_case_collector() -> int:
@@ -673,19 +779,68 @@ def render_brief(topic: dict, items: list[dict], template_name: str, platform: s
     return "\n".join(lines) + "\n"
 
 
+def render_tip_brief(topic: dict, items: list[dict], platform: str) -> str:
+    """The brief of a TIP-ONLY post (no LLM): the playbook tip and its steps, no case and no template."""
+    banned = banned_phrases_from_kb(items) or [NOT_STATED]
+    pillar = topic.get("pillar", NOT_STATED)
+    tip = find_tip(playbook_tips(items), pillar, topic.get("tip", "")) if pillar != NOT_STATED else None
+    lines = [
+        DRAFT_STATUS,
+        "",
+        f"# Brief: {topic['title']}",
+        "",
+        f"- **Date:** {date.today().isoformat()}",
+        f"- **Post type:** {TIP_POST} ({POST_TYPE_NAMES[TIP_POST]}: our advice, no story)",
+        f"- **Persona / audience:** {audience_from_kb(items)}",
+        f"- **Angle:** {topic.get('angle') or NOT_STATED}",
+        f"- **Key fact:** {NOT_STATED} (tip-only post: no case)",
+        f"- **Source:** {NOT_STATED}",
+        f"- **Pillar:** {pillar if tip else NOT_STATED}",
+        f"- **Tip:** {tip['title'] if tip else NOT_STATED}",
+        f"- **Tip source:** {'primary/' + PLAYBOOK_FILE if tip else NOT_STATED}",
+        f"- **Template:** {NOT_STATED} (tip-only posts have their own structure)",
+        f"- **Platform:** {platform}",
+        "",
+        TIP_STEPS_HEADING,
+        *([f"- {step}" for step in tip["steps"]] if tip else [f"- {NOT_STATED}"]),
+        "",
+        BANNED_LIST_HEADING,
+        *[f"- {b}" for b in banned],
+        "",
+        "## Rules",
+        "- No story: do not name, describe or hint at any real person, case study or result.",
+        "- No invented people or scenes (\"Maria, an HR manager...\"): talk to the reader directly (\"you\").",
+        "- No numbers at all: no amounts, prices, percentages, timeframes or income figures.",
+        "- The tip is our advice from the playbook: say it as \"we\" / \"our tip\".",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def post_type(brief_text: str) -> str:
+    """'tip' if the brief's "Post type" line says so; otherwise 'story' (also for older briefs)."""
+    return TIP_POST if brief_field(brief_text, "Post type").lower().startswith(TIP_POST) else STORY_POST
+
+
 def create_brief(
     topic: str | dict,
     kb: KnowledgeBase,
     template_name: str,
     platform: str,
     generate: Generator = generate_text,
+    kind: str = STORY_POST,
 ) -> str:
-    """BRIEF: build a markdown brief; facts not found in the KB become 'not stated'."""
+    """BRIEF: build a markdown brief; facts not found in the KB become 'not stated'.
+    `kind` 'tip' (or a topic dict with post_type 'tip') makes a TIP-ONLY brief."""
     if template_name not in TEMPLATES:
         raise ValueError(f"Unknown template: {template_name}. Choose from {TEMPLATES}.")
     if platform not in PLATFORMS:
         raise ValueError(f"Unknown platform: {platform}. Choose from {PLATFORMS}.")
+    if kind not in POST_TYPES:
+        raise ValueError(f"Unknown post type: {kind}. Choose from {POST_TYPES}.")
     items = load_approved_items(kb)
+    if kind == TIP_POST or (isinstance(topic, dict) and topic.get("post_type") == TIP_POST):
+        resolved = resolve_tip_topic(topic, items, generate)
+        return render_tip_brief(check_topic_banned(resolved, all_banned_phrases(items), generate), items, platform)
     resolved = check_topic_banned(resolve_topic(topic, items, generate), all_banned_phrases(items), generate)
     return render_brief(resolved, items, template_name, platform)
 
@@ -833,6 +988,85 @@ Rules:
 
 PLATFORM_FORMATS = {"linkedin": LINKEDIN_FORMAT, "instagram": INSTAGRAM_FORMAT}
 
+TIP_LINKEDIN_FORMAT = """LinkedIn post format, TIP ONLY (all of these are checked automatically):
+Write exactly this structure, each part separated by a blank line (aim for about 160 words, minimum
+120, maximum 200, not counting the disclaimer and hashtags):
+
+<HOOK: one sentence, max 15 words, to the reader, about the moment they have this problem; no numbers>
+
+<PROBLEM: exactly 2 sentences, 10 to 16 words each: the situation the reader is in, said to "you">
+
+<WHY IT MATTERS: exactly 2 sentences, 10 to 16 words each: why this step matters, in our voice ("we")>
+
+<TIP INTRO: one short line that ends with a colon, e.g. "Our tip:">
+
+1. <STEP: 1 or 2 sentences, an action the reader can take, from the brief's tip steps>
+
+2. <STEP: same rules>
+
+3. <STEP: optional third step, same rules>
+
+<REALITY CHECK: exactly 2 sentences, 10 to 16 words each: the honest limit of this tip (the time and
+effort it takes, or what it does not solve), concrete to this tip, not a general "it takes effort">
+
+<one question to the reader>
+
+<the disclaimer>
+
+Cover: <the headline of the cover image: max 6 words, see "Cover headline" below>
+
+Rules:
+- Every part above is required (the third step is optional); do not merge, drop or reorder parts.
+- No paragraph has more than 3 sentences.
+- At most 3 hashtags, all on one line after the disclaimer.
+- The very last line is "Cover: " + the cover headline. It is not part of the post text.
+- The last body line is ONE question to the reader (ending with "?").
+- Then, on its own line, the disclaimer exactly as written below.
+- No "Visual:" lines, no emojis, no headings, no markdown bold."""
+
+TIP_INSTAGRAM_FORMAT = INSTAGRAM_FORMAT.split("Slide roles")[0].replace(
+    "Proof: <OPTIONAL, see below>\n", "") + """Slide roles, TIP ONLY (hook, problem, why it matters, tip, reality check, question):
+- Slide 1 HOOK (cover): speaks to the reader about the moment they have this problem. No numbers.
+- Slide 2 PROBLEM: the situation the reader is in, said to "you".
+- Slide 3 WHY IT MATTERS: why this step matters, in our voice ("we").
+- Slide 4 TIP, first step: the text starts with "Our tip, step 1:" and gives one action for the reader.
+  The headline states the action (e.g. "List the questions you get"). Never write the step label as the
+  headline: "Slide 4: Our tip, step 1:" is wrong; "Slide 4: List the questions you get" is right.
+- Slide 5 TIP, next step: the text starts with "Step 2:" (add "Step 3:" in the same text if the tip has
+  a third step). The headline states the action.
+- Slide 6 REALITY CHECK (shown on a terracotta background): the honest limit of this tip (time, effort,
+  what it does not solve), never another step of the tip. Its headline states that limit itself, never
+  "Reality check".
+- Slide 7 QUESTION: the headline is a short question to the reader or states the lesson, never
+  "Takeaway" or "Key takeaway"; the text is one sentence, then the disclaimer exactly as written below
+  (it does not count towards the 25 words), and its own "Icon:" and "Visual:" lines like every other slide.
+
+Rules:
+- Exactly 7 slides, numbered "Slide 1:" to "Slide 7:", each with a title, text, an "Icon:" line
+  and a "Visual:" line.
+- "Visual:" lines never name a person and never ask for a photo, portrait or likeness of anyone.
+- No "Proof:" lines (a tip-only post has no case numbers).
+- After the slides:
+    Caption: <max 80 words, exactly one question, at most 5 hashtags at the end>"""
+
+TIP_PLATFORM_FORMATS = {"linkedin": TIP_LINKEDIN_FORMAT, "instagram": TIP_INSTAGRAM_FORMAT}
+
+TIP_CONTENT_MODEL = """## Content model: TIP ONLY (our advice, no story)
+Every post follows this order: Hook -> Problem -> Why it matters -> Tip (2-3 concrete steps)
+-> Reality check -> Question + the exact disclaimer.
+- The TIP is our advice: build it on the brief's "Tip steps (from the playbook)", in our voice
+  ("our tip", "we would"). You may shorten or adapt the steps, but add nothing the playbook does not say.
+- There is NO story in this post. Never name, describe or hint at a real person, a case study or
+  someone's result, and never invent one ("Maria, an HR manager...", "a client of ours..."). Talk to
+  the reader directly ("you") about their own situation."""
+
+TIP_RULES = """## Rules
+- Build the post on the brief's tip and its steps, and on the pillar's purpose (the brief's angle).
+- NO numbers anywhere (except the step numbers of the list): no amounts, prices, percentages,
+  timeframes, counts or income figures, not even as an estimate. Use words instead ("a few weeks").
+- Never promise the reader a result or income ("you can earn", "this will bring you clients").
+- Be honest about the limits: the tip takes time and effort, and it does not guarantee sales."""
+
 
 def brief_field(brief_text: str, name: str) -> str:
     """Value of a '- **Name:** value' line in a brief, or ''."""
@@ -857,10 +1091,12 @@ def _publish_prompt(
 ) -> str:
     """Prompt for one platform's post from the approved brief, template and approved KB.
     `revision` (from `_revision_block`) turns it into an ITERATE prompt: same rules, one post to change."""
-    template_name = brief_field(brief_text, "Template")
-    template = load_template(template_name if template_name in TEMPLATES else TEMPLATES[0])
     banned = all_banned_phrases(items)
     fix = ""
+    if post_type(brief_text) == TIP_POST:
+        return _tip_publish_prompt(brief_text, items, platform, banned, fix_instructions, previous_draft, revision)
+    template_name = brief_field(brief_text, "Template")
+    template = load_template(template_name if template_name in TEMPLATES else TEMPLATES[0])
     if fix_instructions:
         fix = f"""
 ## Your previous draft FAILED the hype check. Rewrite it and fix every problem below.
@@ -915,6 +1151,48 @@ Every post follows this order: Hook (a real fact from the case) -> Lesson -> Tip
 Answer with ONLY the post text, nothing before or after it."""
 
 
+def _fix_block(fix_instructions: str, previous_draft: str) -> str:
+    if not fix_instructions:
+        return ""
+    return f"""
+## Your previous draft FAILED the hype check. Rewrite it and fix every problem below.
+{fix_instructions}
+
+### Previous draft
+{previous_draft}
+"""
+
+
+def _tip_publish_prompt(brief_text: str, items: list[dict], platform: str, banned: list[str],
+                        fix_instructions: str = "", previous_draft: str = "", revision: str = "") -> str:
+    """PUBLISH / ITERATE prompt for a TIP-ONLY post. The model sees only the writing rules (brand
+    guidelines) and the playbook: no case files, so it has no story to borrow."""
+    rules_only = [i for i in items if not is_fact_source(i) and not any(s in i["path"] for s in STYLE_ONLY)]
+    return f"""You write content for The Know How, a personal brand.
+
+## Brand guidelines and playbook (follow them)
+{format_kb_for_llm(rules_only)}
+
+## Approved brief (follow it: angle, pillar, tip and its steps)
+{brief_text}
+
+{TIP_CONTENT_MODEL}
+{_tip_marker(platform)}
+
+{TIP_RULES}
+- Write as The Know How ("we").
+- Never start with: {", ".join(f'"{o}"' for o in BANNED_OPENERS)}.
+- Never use these words or phrases (any case), also not in titles or hashtags,
+  even if the brief's title uses one: {", ".join(f'"{b}"' for b in banned)}.
+- Disclaimer, word for word:
+{brand_disclaimer(items)}
+
+## {TIP_PLATFORM_FORMATS[platform]}
+{_headline_rules(items, tip=True) if platform == "instagram" else _cover_rules(items)}
+{revision}{_fix_block(fix_instructions, previous_draft)}
+Answer with ONLY the post text, nothing before or after it."""
+
+
 def _tip_marker(platform: str) -> str:
     if platform == "instagram":
         return ('- These parts map onto the 7 slides of the carousel format below (slide roles); never write\n'
@@ -952,14 +1230,21 @@ Cover headline (the "Cover:" line, checked automatically; drawn big on the cover
 """
 
 
-def _headline_rules(items: list[dict]) -> str:
-    """Slide-title rules for the carousel; word lists come from the brand guidelines."""
+TIP_HEADLINE_STYLE = ('- Headlines are WORDS: an insight, a tension or an honest truth for the reader. Max 6 words.\n'
+                      '  Style: "The questions are already there.", "Small beats finished.", "Nobody sees the admin."')
+
+
+def _headline_rules(items: list[dict], tip: bool = False) -> str:
+    """Slide-title rules for the carousel; word lists come from the brand guidelines.
+    `tip`: a tip-only post (headline examples without a person)."""
     vague = ", ".join(f'"{w}"' for w in vague_headline_words(items))
     labels = ", ".join(f'"{w}"' for w in generic_headline_labels(items))
+    style = TIP_HEADLINE_STYLE if tip else (
+        '- Headlines are WORDS: an insight, a tension or an honest truth from the story. Max 6 words.\n'
+        '  Style: "The first year was the slow part.", "She kept her day job.", "Nobody mentions the SEO part."')
     return f"""
 Headlines (the text after "Slide N:", checked automatically):
-- Headlines are WORDS: an insight, a tension or an honest truth from the story. Max 6 words.
-  Style: "The first year was the slow part.", "She kept her day job.", "Nobody mentions the SEO part."
+{style}
 - Headlines contain NO numbers at all (no digits, no $, €, £ or %): not alone, not at the start,
   not in the middle. Wrong: "He earned $2,000 a month" over a text with $2,000. Right: "The money came
   slowly" over "Alex earned $2,000 revenue per month." The number belongs in the slide text, once.
@@ -1005,17 +1290,19 @@ def publish_post(
 # ----------------------------------------------------------------------- ITERATE
 
 
-def _revision_structure(platform: str) -> str:
+def _revision_structure(platform: str, kind: str = STORY_POST) -> str:
     """The structure a revision must keep, with the length limits of the hype check."""
     from .hype_check import CAPTION_MAX_WORDS, LINKEDIN_WORDS, SLIDE_COUNT, SLIDE_TEXT_MAX_WORDS
 
+    middle = "problem → why it matters" if kind == TIP_POST else "story"
     if platform == "instagram":
-        return (f"- Keep the structure: exactly {SLIDE_COUNT} slides in the same roles (hook → story → tip steps on\n"
+        return (f"- Keep the structure: exactly {SLIDE_COUNT} slides in the same roles (hook → {middle} → tip steps on\n"
                 f"  slides 4 and 5 → reality check → closing question on slide {SLIDE_COUNT} with the exact disclaimer),\n"
                 f"  then the caption. Keep each slide text at most {SLIDE_TEXT_MAX_WORDS} words and the caption at most "
                 f"{CAPTION_MAX_WORDS} words.")
     low, high = LINKEDIN_WORDS
-    return ("- Keep the structure, each part its own paragraph: hook → story → lesson → tip intro and numbered\n"
+    middle = "problem → why it matters" if kind == TIP_POST else "story → lesson"
+    return (f"- Keep the structure, each part its own paragraph: hook → {middle} → tip intro and numbered\n"
             "  steps → reality check → the closing question ON ITS OWN LINE → the exact disclaimer → hashtags →\n"
             "  the \"Cover:\" line last (keep it word for word unless the feedback is about the cover).\n"
             "  Never merge the question into the reality check or into the disclaimer.\n"
@@ -1053,21 +1340,24 @@ def keep_closing_lines(text: str, disclaimer: str) -> str:
     return "\n\n".join([*paragraphs, disclaimer.strip()]) + end + "\n"
 
 
-def _revision_block(post_text: str, feedback: str, platform: str) -> str:
+def _revision_block(post_text: str, feedback: str, platform: str, kind: str = STORY_POST) -> str:
     name = PLATFORM_NAMES.get(platform, platform)
+    people = ("- This is a tip-only post: if the feedback asks for a story, a person or a number, do not add\n"
+              "  it; keep the post about the reader and the tip." if kind == TIP_POST else
+              "- If the feedback asks for another person's story, use only that person's file from the knowledge\n"
+              "  base: their name, their numbers, their \"what did not work\". Do not mix in the first person's facts.")
     return f"""
 ## REVISION: change the current post so it follows the human feedback
 This is not a new post. Start from the current post below.
 - Change ONLY what the feedback asks for; keep every other line word for word
   (same order, same slide numbers, same Icon: and Visual: lines unless the feedback is about them).
-{_revision_structure(platform)}
+{_revision_structure(platform, kind)}
 - The feedback may cover several platforms. This is the {name} post: apply only the parts that
   fit it (e.g. "slide 1" is about the Instagram carousel) and ignore the rest.
 - All the rules above still apply and win over the feedback. If the feedback asks for something
   they forbid (an invented number, a promise to the reader, a banned word, a label headline,
   a changed disclaimer), do not do that part.
-- If the feedback asks for another person's story, use only that person's file from the knowledge
-  base: their name, their numbers, their "what did not work". Do not mix in the first person's facts.
+{people}
 - Keep the {name} format above exactly (structure, slide count, disclaimer word for word).
 
 ### Current post (the version to revise)
@@ -1101,7 +1391,7 @@ def revise_post(
     brief_text = brief_path.read_text(encoding="utf-8")
     current = re.sub(r"\Astatus:[^\n]*\n+", "", post_text.lstrip())  # the status line is not part of the post
     prompt = _publish_prompt(brief_text, items, platform, fix_instructions, previous_draft,
-                             revision=_revision_block(current, feedback, platform))
+                             revision=_revision_block(current, feedback, platform, post_type(brief_text)))
     revised = strip_fences(generate(prompt)) + "\n"
     return keep_closing_lines(revised, brand_disclaimer(items)) if platform == "linkedin" else revised
 

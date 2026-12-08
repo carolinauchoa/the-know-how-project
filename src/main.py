@@ -9,6 +9,7 @@ Examples:
     python -m src.main --brief outputs/<run>/brief.md # publish an already approved brief
     python -m src.main --no-images                    # skip rendering the PNGs
     python -m src.main --no-iterate                   # stop after the first ready posts (no feedback round)
+    python -m src.main --type tip                     # tip-only posts: the 3 least-used playbook tips, no story
 """
 
 import argparse
@@ -25,7 +26,11 @@ from .content_pipeline import (
     FAILED_STATUS,
     PLATFORM_NAMES,
     PLATFORMS,
+    POST_TYPE_NAMES,
+    POST_TYPES,
     READY_STATUS,
+    STORY_POST,
+    TIP_POST,
     TEMPLATES,
     Generator,
     MissingPlaybookError,
@@ -47,7 +52,9 @@ from .content_pipeline import (
     save_brief,
     save_post,
     story_items,
+    suggest_tip_topics,
     suggest_topics,
+    tip_history,
     topic_title,
     version_label,
 )
@@ -71,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Suggest topics from the approved knowledge base, write a brief, approve it.",
     )
     parser.add_argument("--topic", help="topic to brief; if missing, 3 topics are suggested")
+    parser.add_argument("--type", dest="kind", choices=POST_TYPES, default=STORY_POST,
+                        help="story: a real story + our tip (default); tip: one playbook tip on its own, no story")
     parser.add_argument("--platform", choices=PLATFORMS, default="both", help="default: both")
     parser.add_argument("--template", choices=TEMPLATES, help="default: the suggested template, else claim_vs_reality")
     parser.add_argument("--collect", action=argparse.BooleanOptionalAction, default=False,
@@ -108,6 +117,10 @@ def show_topics(topics: list[dict]) -> None:
     for number, topic in enumerate(topics, start=1):
         print(f"\n[{number}] {topic['title']}")
         print(f"    Angle:    {topic['angle']}")
+        if topic.get("post_type") == TIP_POST:
+            print(f"    Type:     {POST_TYPE_NAMES[TIP_POST]} (no story, no numbers)")
+            print(f"    Tip:      {topic.get('pillar', 'not stated')} — {topic.get('tip', 'not stated')}  (playbook)")
+            continue
         print(f"    Fact:     {topic['key_fact']}  ({topic['source']})")
         print(f"    Tip:      {topic.get('pillar', 'not stated')} — {topic.get('tip', 'not stated')}  (playbook)")
         if topic.get("original_pillar"):
@@ -131,11 +144,15 @@ def show_rotation(history: dict[str, int], pillar: str | None) -> None:
 
 
 def pick_topics(kb: KnowledgeBase, generate: Generator, pillar: str | None = None,
-                history: dict[str, int] | None = None) -> list[dict]:
-    """Suggest topics (least-used pillars first, or the --pillar one) and let the user pick 1-3 of them."""
+                history: dict[str, int] | None = None, kind: str = STORY_POST) -> list[dict]:
+    """Suggest topics (least-used pillars first, or the --pillar one) and let the user pick 1-3 of them.
+    kind 'tip': the least-used playbook tips, picked by the code (no LLM call)."""
     history = pillar_history() if history is None else history
     show_rotation(history, pillar)
-    topics = suggest_topics(kb, generate, history=history, pillar=pillar)
+    if kind == TIP_POST:
+        topics = suggest_tip_topics(kb, history=history, tips_used=tip_history(), pillar=pillar)
+    else:
+        topics = suggest_topics(kb, generate, history=history, pillar=pillar)
     if not topics:
         print("No topics could be suggested from the approved knowledge base.")
         return []
@@ -163,11 +180,12 @@ def open_file(path: Path) -> None:
 
 
 def review_brief(
-    topic: str | dict, kb: KnowledgeBase, template: str, platform: str, generate: Generator
+    topic: str | dict, kb: KnowledgeBase, template: str, platform: str, generate: Generator,
+    kind: str = STORY_POST,
 ) -> Path | None:
     """Show the brief and loop on [a]pprove / [e]dit / [r]egenerate / [q]uit.
     Returns the approved brief's path, or None if left as draft."""
-    path = save_brief(create_brief(topic, kb, template, platform, generate), topic_title(topic))
+    path = save_brief(create_brief(topic, kb, template, platform, generate, kind=kind), topic_title(topic))
     while True:
         text = path.read_text(encoding="utf-8")
         print(f"\n{'=' * 60}\n{path}\n{'=' * 60}\n{text}")
@@ -182,7 +200,7 @@ def review_brief(
             open_file(path)
             input("Edit and save the file, then press Enter to reload...")
         elif choice == "r":
-            save_brief(create_brief(topic, kb, template, platform, generate), topic_title(topic))
+            save_brief(create_brief(topic, kb, template, platform, generate, kind=kind), topic_title(topic))
         elif choice == "q":
             print(f"Left as draft: {path}")
             return None
@@ -565,10 +583,10 @@ def main(argv: list[str] | None = None) -> None:
         print("New cases are drafts: approve them before they are used.")
     if args.topic and args.pillar:
         print("Note: --pillar applies to suggested topics; with --topic the pillar is chosen for the topic.")
-    topics: list[str | dict] = [args.topic] if args.topic else list(pick_topics(kb, generate, args.pillar))
+    topics: list[str | dict] = [args.topic] if args.topic else list(pick_topics(kb, generate, args.pillar, kind=args.kind))
     for topic in topics:
         template = args.template or (topic.get("template") if isinstance(topic, dict) else None) or "claim_vs_reality"
-        brief_path = review_brief(topic, kb, template, args.platform, generate)
+        brief_path = review_brief(topic, kb, template, args.platform, generate, kind=args.kind)
         if not brief_path:
             break
         publish_and_check(brief_path, kb, args.platform, publish_generate, images=args.images,

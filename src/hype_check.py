@@ -2,7 +2,8 @@
 
 Checks: banned phrases, exact disclaimer, length/format, numbers grounded in the
 approved KB (or the brief), income promises to the reader, and "Visual:" lines
-that point at a real person.
+that point at a real person. A TIP-ONLY post (brief "Post type: tip") has no story: it may
+not hold any number or name a real person, and its hook needs no number.
 
 Standalone (e.g. for ChatGPT's Post B, card 7):
     python -m src.hype_check path/to/post.md --platform linkedin
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from .content_pipeline import (
     NOT_STATED,
+    STORY_POST,
+    TIP_POST,
     all_banned_phrases,
     banned_phrases_from_kb,
     brief_field,
@@ -25,6 +28,7 @@ from .content_pipeline import (
     generic_headline_labels,
     is_fact_source,
     load_approved_items,
+    post_type,
     vague_headline_words,
 )
 from .brand_config import icon_allowlist
@@ -101,6 +105,7 @@ class Rules:
     generic_title_labels: list[str] = field(default_factory=list)
     allowed_icons: list[str] = field(default_factory=list)  # from config/brand.json; empty = no icon check
     case_numbers: set[str] = field(default_factory=set)  # numbers of the brief's source case (proof lines)
+    post_type: str = STORY_POST  # "tip": a tip-only post (no story, no numbers, no real people)
 
 
 # --------------------------------------------------------------------- loading
@@ -156,15 +161,18 @@ def load_rules(kb: KnowledgeBase, brief_text: str = "") -> Rules:
         raise ValueError("No banned phrases found in brand_guidelines.md ('Banned words and phrases').")
     banned = all_banned_phrases(items)
     disclaimer = brand_disclaimer(items)  # raises MissingDisclaimerError if missing
-    known: set[str] = numbers_in(brief_text)
-    for item in items:
-        if is_fact_source(item):
-            known |= numbers_in(item["text"])
+    kind = post_type(brief_text) if brief_text else STORY_POST
+    known: set[str] = set()
+    if kind != TIP_POST:  # a tip-only post has no source for any number
+        known = numbers_in(brief_text)
+        for item in items:
+            if is_fact_source(item):
+                known |= numbers_in(item["text"])
     source = brief_field(brief_text, "Source") if brief_text else ""
     case = find_item(items, source) if source and source != NOT_STATED else None
     case_numbers = numbers_in(case["text"]) if case else set()
     return Rules(banned=banned, disclaimer=disclaimer, people=case_study_people(kb), known_numbers=known,
-                 case_numbers=case_numbers,
+                 case_numbers=case_numbers, post_type=kind,
                  vague_title_words=vague_headline_words(items), generic_title_labels=generic_headline_labels(items),
                  allowed_icons=list(icon_allowlist()))
 
@@ -248,9 +256,20 @@ def classify_numbers(text: str, rules: Rules) -> tuple[list[str], list[str], lis
     return grounded, estimates, unsupported
 
 
+TIP_NO_NUMBERS = "No numbers (tip-only post)"
+TIP_NO_PEOPLE = "No real people (tip-only post)"
+
+
 def check_numbers(text: str, rules: Rules) -> CheckResult:
-    """Every number / % / $ / € amount must be in the KB or brief, or carry '(estimate)'."""
+    """Every number / % / $ / € amount must be in the KB or brief, or carry '(estimate)'.
+    A tip-only post may not hold any number at all (not even an estimate)."""
     grounded, estimates, unsupported = classify_numbers(text, rules)
+    if rules.post_type == TIP_POST:
+        found = [n.split(" — in: ")[0] for n in unsupported] + estimates + grounded
+        if found:
+            return CheckResult(TIP_NO_NUMBERS, False, "A tip-only post has no story, so no numbers: "
+                               + _quote(found) + '. Say it in words ("a few weeks", "a small price")')
+        return CheckResult(TIP_NO_NUMBERS, True, "No numbers")
     if unsupported:
         return CheckResult("Numbers grounded in KB", False,
                            "Not in the approved KB or brief, and no \"(estimate)\": " + _quote(unsupported))
@@ -302,6 +321,15 @@ def check_income_promise(text: str, rules: Rules | None = None) -> CheckResult:
     return CheckResult("Income promise (income_promise)", True, "No sentence promises the reader income")
 
 
+def check_no_people(text: str, rules: Rules) -> CheckResult:
+    """Tip-only post: no case-study person is named anywhere (the story belongs in a story post)."""
+    named = [p for p in rules.people if re.search(rf"\b{re.escape(p)}\b", text)]
+    if named:
+        return CheckResult(TIP_NO_PEOPLE, False, "Names a real person from the case studies: " + _quote(named)
+                           + ". A tip-only post talks to the reader; use a story post for their case")
+    return CheckResult(TIP_NO_PEOPLE, True, "No case-study person named")
+
+
 def visual_lines(text: str) -> list[str]:
     return [m.group(1).strip() for line in text.splitlines() if (m := _VISUAL.match(line))]
 
@@ -349,7 +377,8 @@ def check_linkedin_format(text: str, rules: Rules) -> list[CheckResult]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     hook = lines[0] if lines else ""
-    results.append(CheckResult("Hook line has a number", bool(re.search(r"\d", hook)), f'Hook: "{hook}"'))
+    if rules.post_type != TIP_POST:  # a tip-only hook has no number (no story to take it from)
+        results.append(CheckResult("Hook line has a number", bool(re.search(r"\d", hook)), f'Hook: "{hook}"'))
 
     count = len(words(no_disclaimer))
     low, high = LINKEDIN_WORDS
@@ -585,6 +614,8 @@ def check_post(text: str, platform: str, rules: Rules) -> list[CheckResult]:
         raise ValueError(f"Unknown platform: {platform}. Use 'linkedin' or 'instagram'.")
     results.append(check_has_tip(text, platform, rules))
     results.append(check_numbers(text, rules))
+    if rules.post_type == TIP_POST:
+        results.append(check_no_people(text, rules))
     results.append(check_income_promise(text, rules))
     results.append(check_visuals(text, rules))
     return results
