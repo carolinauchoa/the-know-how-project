@@ -32,6 +32,7 @@ from src.content_pipeline import (
 )
 from src.brand_config import load_brand_data
 from src.change_summary import what_changed
+from src.fact_check import HEADING as FACT_HEADING, render_section, run_fact_check
 from src.hype_check import (LINKEDIN_WORDS, check_post, fix_instructions, length_message, load_rules,
                             normalise_number, number_body, number_matches, numbers_in, passed, remove_disclaimer,
                             render_report, split_cover, split_instagram, strip_status, word_count_text, words)
@@ -541,6 +542,26 @@ def _post_generator(model: str):
     return _generator(publish_model(model))
 
 
+def _fact_generator(model: str, enabled: bool = True):
+    """The AI fact check: the Advanced model at temperature 0, like the CLI's --fact-check (not PUBLISH_MODEL).
+    None when the fact check is switched off under Advanced."""
+    return partial(generate_text, model=model.strip() or "gpt-4o-mini", temperature=0) if enabled else None
+
+
+FACT_FAILED = "Fact check could not run:"
+
+
+def fact_check_section(post_path: Path, text: str, brief: str, rules, generator) -> str:
+    """The fact check of one ready post as a hype-report section. It only flags, never blocks:
+    an API error is noted here and the post stays ready."""
+    try:
+        check = run_fact_check(post_path.name, text, brief, KB, generator, rules.disclaimer)
+    except Exception as exc:
+        traceback.print_exc()  # details for the terminal only
+        return f"## {FACT_HEADING}\n\n{FACT_FAILED} {type(exc).__name__}: {exc}. Check every number by hand.\n"
+    return render_section([check])
+
+
 def save_generated(text: str, brief_path: str, platform: str, label: str) -> str:
     """Save a generated draft beside its approved brief for download."""
     folder = Path(brief_path).parent
@@ -550,8 +571,10 @@ def save_generated(text: str, brief_path: str, platform: str, label: str) -> str
     return str(path)
 
 
-def run_hype_check_and_images(text: str, brief: str, path: str, platform: str) -> tuple[str, list[str]]:
-    """Run the real rule-based hype check and render images only for ready posts."""
+def run_hype_check_and_images(text: str, brief: str, path: str, platform: str,
+                              fact_generator=None) -> tuple[str, list[str]]:
+    """Run the real rule-based hype check and render images only for ready posts.
+    A ready post also gets the AI fact check when `fact_generator` is given (one extra LLM call)."""
     post_path = Path(path)
     rules = load_rules(KB, brief)
     results = check_post(text, platform, rules)
@@ -561,6 +584,9 @@ def run_hype_check_and_images(text: str, brief: str, path: str, platform: str) -
     if not passed(results):
         return report, []
     mark_post(post_path, READY_STATUS)
+    if fact_generator is not None:
+        report = report.rstrip() + "\n\n" + fact_check_section(post_path, text, brief, rules, fact_generator)
+        report_path.write_text(report, encoding="utf-8")
     images, error = _draw_images(post_path, rules)
     return (report + f"\n\n{IMAGES_FAILED} {error}\n" if error else report), images
 
@@ -853,7 +879,7 @@ def approve_draft(brief: str, path: str):
         raise gr.Error(str(exc)) from exc
 
 
-def generate_posts(brief: str, path: str, platform: str, model: str):
+def generate_posts(brief: str, path: str, platform: str, model: str, fact_check: bool = True):
     """PUBLISH one or both platform posts from an approved brief. A post that fails the hype check gets ONE
     automatic retry with the failed checks as fix instructions (v1, then v1b); if it still fails it is left
     "pending" for the human: Fix automatically, or Accept anyway."""
@@ -861,14 +887,15 @@ def generate_posts(brief: str, path: str, platform: str, model: str):
         raise gr.Error("Create and approve a brief before generating content.")
 
     try:
-        generator = _post_generator(model)
+        generator, facts = _post_generator(model), _fact_generator(model, fact_check)
         state = _copy_state({})
         downloads, pending = [], []
         for selected in platforms_for(platform):
-            result = publish_once(path, selected, generator, "v1", brief)
+            result = publish_once(path, selected, generator, "v1", brief, facts=facts)
             downloads.append(result["path"])
             if not result["passed"]:  # one automatic retry
-                result = publish_once(path, selected, generator, "v1b", brief, failed_text=result["text"])
+                result = publish_once(path, selected, generator, "v1b", brief, failed_text=result["text"],
+                                      facts=facts)
                 downloads.append(result["path"])
             _store(state, selected, result)
             state["history"][selected] = [result["text"]]
@@ -885,13 +912,14 @@ def generate_posts(brief: str, path: str, platform: str, model: str):
         raise gr.Error(str(exc)) from exc
 
 
-def publish_once(path: str, platform: str, generator, label: str, brief: str, failed_text: str = "") -> dict:
+def publish_once(path: str, platform: str, generator, label: str, brief: str, failed_text: str = "",
+                 facts=None) -> dict:
     """One PUBLISH call (with fix instructions when `failed_text` is given), saved and hype-checked."""
     fixes = retry_fixes(failed_text, brief, platform) if failed_text else ""
     text = publish_post(Path(path), KB, platform, generate=generator, fix_instructions=fixes,
                         previous_draft=failed_text)
     out = save_generated(text, path, platform, label)
-    report, images = run_hype_check_and_images(text, brief, out, platform)
+    report, images = run_hype_check_and_images(text, brief, out, platform, fact_generator=facts)
     return {"text": text, "path": out, "report": report, "images": images, "passed": report_passed(report),
             "image_error": _image_error(report)}
 
@@ -911,13 +939,13 @@ def retry_fixes(text: str, brief: str, platform: str) -> str:
 
 
 def revise_once(base: str, feedback: str, path: str, platform: str, generator, label: str, brief: str,
-                failed_text: str = "") -> dict:
+                failed_text: str = "", facts=None) -> dict:
     """One revision (with fix instructions when `failed_text` is given), saved and hype-checked."""
     fixes = retry_fixes(failed_text, brief, platform) if failed_text else ""
     text = revise_post(base, feedback, Path(path), KB, platform, generate=generator,
                        fix_instructions=fixes, previous_draft=failed_text)
     out = save_generated(text, path, platform, label)
-    report, images = run_hype_check_and_images(text, brief, out, platform)
+    report, images = run_hype_check_and_images(text, brief, out, platform, fact_generator=facts)
     return {"text": text, "path": out, "report": report, "images": images, "passed": report_passed(report),
             "image_error": _image_error(report)}
 
@@ -976,7 +1004,7 @@ def _names(platforms) -> str:
     return " and ".join(PLATFORM_NAMES.get(p, p) for p in platforms)
 
 
-def revise_content(feedback: str, path: str, platform: str, model: str, drafts: dict):
+def revise_content(feedback: str, path: str, platform: str, model: str, drafts: dict, fact_check: bool = True):
     """ITERATE: revise with human feedback. Like PUBLISH, a version that fails the hype check gets ONE
     automatic retry with the failed checks as fix instructions; if it still fails it is left "pending"
     for the human: Fix automatically, or Accept anyway."""
@@ -988,16 +1016,16 @@ def revise_content(feedback: str, path: str, platform: str, model: str, drafts: 
 
     try:
         brief = Path(path).read_text(encoding="utf-8")
-        generator = _post_generator(model)
+        generator, facts = _post_generator(model), _fact_generator(model, fact_check)
         downloads, pending = [], []
         for selected in [item for item in platforms_for(platform) if item in state["current"]]:
             base = state["current"][selected]
             version = len(state["history"].get(selected, [base])) + 1
-            result = revise_once(base, feedback, path, selected, generator, f"v{version}", brief)
+            result = revise_once(base, feedback, path, selected, generator, f"v{version}", brief, facts=facts)
             downloads.append(result["path"])
             if not result["passed"]:  # one automatic retry, like PUBLISH
                 result = revise_once(base, feedback, path, selected, generator, f"v{version}b", brief,
-                                     failed_text=result["text"])
+                                     failed_text=result["text"], facts=facts)
                 downloads.append(result["path"])
             _store(state, selected, result)
             state["history"].setdefault(selected, [base]).append(result["text"])
@@ -1014,23 +1042,24 @@ def revise_content(feedback: str, path: str, platform: str, model: str, drafts: 
         raise gr.Error(str(exc)) from exc
 
 
-def fix_automatically(path: str, model: str, drafts: dict):
+def fix_automatically(path: str, model: str, drafts: dict, fact_check: bool = True):
     """Another revision of each pending post, with its failed checks as fix instructions."""
     state = _copy_state(drafts)
     if not state["pending"]:
         raise gr.Error("Nothing to fix: every version passed the hype check.")
     try:
         brief = Path(path).read_text(encoding="utf-8")
-        generator = _post_generator(model)
+        generator, facts = _post_generator(model), _fact_generator(model, fact_check)
         downloads, still = [], []
         for selected in state["pending"]:
             versions = state["history"][selected]
             label = f"v{len(versions)}fix"
             if len(versions) > 1:  # a revision (Feedback step): revise the previous version again
                 result = revise_once(versions[-2], state["feedback"], path, selected, generator, label, brief,
-                                     failed_text=versions[-1])
+                                     failed_text=versions[-1], facts=facts)
             else:  # a first post (Post step): write it again from the brief
-                result = publish_once(path, selected, generator, label, brief, failed_text=versions[-1])
+                result = publish_once(path, selected, generator, label, brief, failed_text=versions[-1],
+                                      facts=facts)
             downloads.append(result["path"])
             versions[-1] = result["text"]  # still the same version number, now fixed
             _store(state, selected, result)
@@ -1049,9 +1078,9 @@ def fix_automatically(path: str, model: str, drafts: dict):
 ACCEPTED_NOTE = "Status: ready (FAILED checks, accepted anyway by a human)."
 
 
-def accept_anyway(path: str, drafts: dict):
+def accept_anyway(path: str, drafts: dict, model: str = "", fact_check: bool = False):
     """The human accepts the pending posts with their failed checks: marked ready, noted in the
-    hype report, images drawn."""
+    hype report, images drawn. With `model` and `fact_check`, the accepted post also gets the AI fact check."""
     state = _copy_state(drafts)
     if not state["pending"]:
         raise gr.Error("Nothing to accept: every version passed the hype check.")
@@ -1060,14 +1089,18 @@ def accept_anyway(path: str, drafts: dict):
     for selected in state["pending"]:
         post_path = Path(state["paths"][selected])
         mark_post(post_path, READY_STATUS)
+        report = state["reports"].get(selected, "")
+        facts = _fact_generator(model, fact_check and bool(model.strip()))
+        extra = f"\n\n{ACCEPTED_NOTE}\n"
+        if facts is not None:
+            extra += "\n" + fact_check_section(post_path, state["current"][selected], brief, rules, facts)
+        report = report.rstrip() + extra
         report_path = post_path.with_name(f"{post_path.stem}_hype_report.md")
         if report_path.exists():
-            report_path.write_text(report_path.read_text(encoding="utf-8").rstrip() + f"\n\n{ACCEPTED_NOTE}\n",
-                                   encoding="utf-8")
+            report_path.write_text(report_path.read_text(encoding="utf-8").rstrip() + extra, encoding="utf-8")
         images, error = _draw_images(post_path, rules)  # a layout error must not undo the human's decision
         _store(state, selected, {"text": state["current"][selected], "path": str(post_path),
-                                 "report": state["reports"].get(selected, ""), "images": images,
-                                 "image_error": error})
+                                 "report": report, "images": images, "image_error": error})
     accepted = _names(state["pending"])
     state["pending"] = []
     status = f"✓ {accepted} accepted anyway: marked ready, with the failed checks noted in the hype report."
@@ -1153,6 +1186,8 @@ PLAIN_REASONS = [
     ("Visuals generic", "A visual points at a real person"),
 ]
 _REPORT_SECTION = re.compile(r"^## (.+?) — (PASS|FAIL)\s*$", re.MULTILINE)
+_FACT_POST = re.compile(r"^### (.+?)\n\n(.+?)$", re.MULTILINE)
+_FACT_ROW = re.compile(r"^\|\s*(?!Sentence\s*\|)(?!-)(.+?)\s*\|\s*(.*?)\s*\|\s*$", re.MULTILINE)
 _FAILED_ROW = re.compile(r"^\|\s*(.+?)\s*\|\s*FAIL\s*\|\s*(.*?)\s*\|\s*$", re.MULTILINE)
 
 
@@ -1213,6 +1248,32 @@ def slides_pending_html(report: str) -> str:
             "the 7 slides as they are.</p></div>")
 
 
+def fact_badges(body: str) -> str:
+    """The AI fact check part of one post's report as a badge: "Facts look right" or "Check these facts".
+    Empty when the post has no fact check (switched off, or not ready yet)."""
+    start = body.find(f"## {FACT_HEADING}")
+    if start == -1:
+        return ""
+    section = body[start:]
+    failed = next((line for line in section.splitlines() if line.startswith(FACT_FAILED)), "")
+    if failed:
+        return (f"<div class='hype-card'><span class='badge badge-fix'>Check facts</span>"
+                f"<strong>AI fact check</strong> {escape(failed)}</div>")
+    cards = []
+    for post in _FACT_POST.finditer(section):
+        summary = post.group(2).strip()
+        end = section.find("\n### ", post.end())
+        rows = [(s, r) for s, r in _FACT_ROW.findall(section[post.end(): end if end != -1 else len(section)])]
+        if rows or "could not be read" in summary:
+            items = "".join(f"<li><strong>{escape(s)}</strong> — {escape(r)}</li>" for s, r in rows)
+            cards.append(f"<div class='hype-card'><span class='badge badge-fix'>Check facts</span>"
+                         f"<strong>AI fact check</strong> {escape(summary)}<ul>{items}</ul></div>")
+        else:
+            cards.append(f"<div class='hype-card'><span class='badge badge-pass'>✓ Facts</span>"
+                         f"<strong>AI fact check</strong> {escape(summary)} A person still checks every number.</div>")
+    return "".join(cards)
+
+
 def hype_badges(report: str) -> str:
     """The hype-check report as one badge per post (PASS / Needs a fix) with the reasons in plain words."""
     if not report or not report.strip():
@@ -1227,11 +1288,13 @@ def hype_badges(report: str) -> str:
         if section.group(2) == "PASS":
             cards.append(f"<div class='hype-card'><span class='badge badge-pass'>✓ PASS</span>"
                          f"<strong>{name}</strong> passed every check.</div>")
+            cards.append(fact_badges(body))
             continue
         reasons = [f"<li><strong>{escape(plain)}</strong> — {escape(detail)}</li>"
                    for plain, detail in failed_reasons(body)]
         cards.append(f"<div class='hype-card'><span class='badge badge-fix'>Needs a fix</span>"
                      f"<strong>{name}</strong><ul>{''.join(reasons)}</ul></div>")
+        cards.append(fact_badges(body))  # an accepted post is fact-checked too
     return "<div class='hype-badges'>" + "".join(cards) + "</div>"
 
 
@@ -1344,17 +1407,17 @@ def _post_view(results: list, progress) -> tuple:
             *step_view(progress, "post"), progress)
 
 
-def ui_generate(brief, path, platform, model, progress):
+def ui_generate(brief, path, platform, model, progress, fact_check=True):
     """Generate the posts, show the badge, unlock step 3 and show the Next button."""
-    return _post_view(list(generate_posts(brief, path, platform, model)), progress)
+    return _post_view(list(generate_posts(brief, path, platform, model, fact_check)), progress)
 
 
-def ui_post_fix(path, model, drafts, progress):
-    return _post_view(list(fix_automatically(path, model, drafts)), progress)
+def ui_post_fix(path, model, drafts, progress, fact_check=True):
+    return _post_view(list(fix_automatically(path, model, drafts, fact_check)), progress)
 
 
-def ui_post_accept(path, drafts, progress):
-    return _post_view(list(accept_anyway(path, drafts)), progress)
+def ui_post_accept(path, drafts, progress, model="", fact_check=True):
+    return _post_view(list(accept_anyway(path, drafts, model, fact_check)), progress)
 
 
 def ui_redraw(path, drafts, progress):
@@ -1447,17 +1510,17 @@ def _feedback_view(results: list, progress) -> tuple:
             *step_view(progress, "feedback"), progress)
 
 
-def ui_revise(feedback, path, platform, model, drafts, progress):
+def ui_revise(feedback, path, platform, model, drafts, progress, fact_check=True):
     """Write the next version; the badge is shown on both the Post and the Feedback step."""
-    return _feedback_view(list(revise_content(feedback, path, platform, model, drafts)), progress)
+    return _feedback_view(list(revise_content(feedback, path, platform, model, drafts, fact_check)), progress)
 
 
-def ui_fix(path, model, drafts, progress):
-    return _feedback_view(list(fix_automatically(path, model, drafts)), progress)
+def ui_fix(path, model, drafts, progress, fact_check=True):
+    return _feedback_view(list(fix_automatically(path, model, drafts, fact_check)), progress)
 
 
-def ui_accept(path, drafts, progress):
-    return _feedback_view(list(accept_anyway(path, drafts)), progress)
+def ui_accept(path, drafts, progress, model="", fact_check=True):
+    return _feedback_view(list(accept_anyway(path, drafts, model, fact_check)), progress)
 
 
 with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=build_theme()) as demo:
@@ -1506,6 +1569,10 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
                     template = gr.Radio(choices=TEMPLATE_CHOICES, value="trade_off_card", label="Post format")
                     with gr.Accordion("Advanced", open=False):
                         model = gr.Textbox(value="gpt-4o-mini", label="LLM model")
+                        fact_check_box = gr.Checkbox(
+                            value=True, label="AI fact check of ready posts (one extra AI call per post)",
+                            info="Compares every sentence with a number with the case. It only flags; "
+                                 "a person still checks every number.")
                         gr.Markdown("**Brand voice settings**", elem_classes="workflow-note")
                         with gr.Row():
                             tone = gr.Textbox(value="Warm, practical, honest", label="Tone")
@@ -1616,13 +1683,15 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
     ACTIONS.update({
         "brief": (ui_make_brief, [topic, tone, audience, goal, platform, template, model], brief_outputs),
         "approve": (ui_approve, [brief, brief_path, progress], brief_outputs),
-        "post": (ui_generate, [brief, brief_path, platform, model, progress], post_step_outputs),
-        "fix_post": (ui_post_fix, [brief_path, model, generated_state, progress], post_step_outputs),
-        "accept_post": (ui_post_accept, [brief_path, generated_state, progress], post_step_outputs),
+        "post": (ui_generate, [brief, brief_path, platform, model, progress, fact_check_box], post_step_outputs),
+        "fix_post": (ui_post_fix, [brief_path, model, generated_state, progress, fact_check_box], post_step_outputs),
+        "accept_post": (ui_post_accept, [brief_path, generated_state, progress, model, fact_check_box],
+                        post_step_outputs),
         "redraw": (ui_redraw, [brief_path, generated_state, progress], post_step_outputs),
-        "revise": (ui_revise, [feedback, brief_path, platform, model, generated_state, progress], feedback_outputs),
-        "fix": (ui_fix, [brief_path, model, generated_state, progress], feedback_outputs),
-        "accept": (ui_accept, [brief_path, generated_state, progress], feedback_outputs),
+        "revise": (ui_revise, [feedback, brief_path, platform, model, generated_state, progress, fact_check_box],
+                   feedback_outputs),
+        "fix": (ui_fix, [brief_path, model, generated_state, progress, fact_check_box], feedback_outputs),
+        "accept": (ui_accept, [brief_path, generated_state, progress, model, fact_check_box], feedback_outputs),
         "pdf": (export_pdf, [linkedin_output, instagram_output, brief_path, platform], [pdf_download]),
     })
     error_outputs = [error_box, try_again_button, last_action]

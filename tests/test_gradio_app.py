@@ -13,6 +13,21 @@ from src.content_pipeline import publish_post
 from src.knowledge_base import KnowledgeBase
 
 
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """No test may reach the real generate_text (an API call if .env holds a key): a test that needs the LLM
+    gives a fake. The fact check catches errors, so a stray call is recorded and fails the test here."""
+    calls = []
+
+    def guard(prompt, **kwargs):
+        calls.append(prompt)
+        raise RuntimeError("real generate_text called in a test")
+
+    monkeypatch.setattr(app, "generate_text", guard)
+    yield
+    assert not calls, f"{len(calls)} real LLM call(s) in this test"
+
+
 def test_editable_brief_is_saved_before_approval(tmp_path: Path):
     brief_path = tmp_path / "brief.md"
     brief_path.write_text("status: draft\n\n# Original brief\n", encoding="utf-8")
@@ -658,3 +673,126 @@ def test_posts_are_written_with_publish_model(monkeypatch):
     assert app._generator("gpt-4o-mini").keywords["model"] == "gpt-4o-mini"  # the brief keeps the Advanced model
     monkeypatch.setenv("PUBLISH_MODEL", "")
     assert app._post_generator("gpt-4o-mini").keywords["model"] == "gpt-4o-mini"
+
+
+# ------------------------------------------------------------- FR-010 AI fact check in the app (like the CLI)
+
+FACT_POST = "status: draft\nAna sold up to 400 templates a month.\n\nWhat would you simplify first?"
+
+
+class _Rules:
+    disclaimer = ""
+
+
+def _ready_post(monkeypatch, tmp_path: Path, passes: bool = True) -> Path:
+    """A post the (faked) hype check passes or fails; images are faked too."""
+    post_path = tmp_path / "linkedin_v1_120000.md"
+    post_path.write_text(FACT_POST, encoding="utf-8")
+    monkeypatch.setattr(app, "load_rules", lambda kb, brief: _Rules())
+    monkeypatch.setattr(app, "check_post", lambda text, platform, rules: [])
+    monkeypatch.setattr(app, "passed", lambda results: passes)
+    monkeypatch.setattr(app, "render_report", lambda items: (
+        f"# Hype check: {'PASS' if passes else 'FAIL'}\n\n## linkedin_v1_120000.md — {'PASS' if passes else 'FAIL'}\n"))
+    monkeypatch.setattr(app, "render_post", lambda path, rules: [str(tmp_path / "linkedin_cover.png")])
+    return post_path
+
+
+def test_ready_post_gets_the_fact_check_in_its_report_and_badge(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path)
+    prompts = []
+
+    def fake(prompt):
+        prompts.append(prompt)
+        return '[{"n": 1, "supported": true, "reason": "Sales: Up to 400 templates a month"}]'
+
+    report, images = app.run_hype_check_and_images(FACT_POST, "", str(post_path), "linkedin", fact_generator=fake)
+
+    assert len(prompts) == 1 and "Ana sold up to 400 templates a month." in prompts[0]
+    assert "## Fact check (AI-assisted, needs human review)" in report
+    assert "Fact check" in post_path.with_name("linkedin_v1_120000_hype_report.md").read_text(encoding="utf-8")
+    assert images == [str(tmp_path / "linkedin_cover.png")]
+    badges = app.hype_badges(report)
+    assert "✓ PASS" in badges and "✓ Facts" in badges and "no unsupported claims" in badges
+
+
+def test_flagged_sentence_shows_check_facts_with_the_sentence(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path)
+    fake = lambda prompt: '[{"n": 1, "supported": false, "reason": "the case says products, not templates"}]'
+
+    report, _ = app.run_hype_check_and_images(FACT_POST, "", str(post_path), "linkedin", fact_generator=fake)
+
+    badges = app.hype_badges(report)
+    assert "Check facts" in badges
+    assert "Ana sold up to 400 templates a month." in badges and "products, not templates" in badges
+    assert post_path.read_text(encoding="utf-8").startswith("status: ready")  # it only flags
+
+
+def test_fact_check_error_keeps_the_post_ready_and_says_so(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path)
+
+    def broken(prompt):
+        raise TimeoutError("timed out")
+
+    report, images = app.run_hype_check_and_images(FACT_POST, "", str(post_path), "linkedin", fact_generator=broken)
+
+    assert post_path.read_text(encoding="utf-8").startswith("status: ready") and images
+    assert f"{app.FACT_FAILED} TimeoutError: timed out" in report
+    assert "Check facts" in app.hype_badges(report)
+
+
+def test_failing_post_is_not_fact_checked(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path, passes=False)
+
+    report, _ = app.run_hype_check_and_images(
+        FACT_POST, "", str(post_path), "linkedin", fact_generator=lambda p: pytest.fail("no fact check"))
+
+    assert "Fact check" not in report and "Facts" not in app.hype_badges(report)
+
+
+def test_no_fact_generator_means_no_fact_check(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path)
+
+    report, _ = app.run_hype_check_and_images(FACT_POST, "", str(post_path), "linkedin")
+
+    assert "Fact check" not in report
+
+
+def test_fact_check_uses_the_advanced_model_at_temperature_0_and_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("PUBLISH_MODEL", "gpt-4o")
+    facts = app._fact_generator("gpt-4o-mini")
+    assert facts.keywords == {"model": "gpt-4o-mini", "temperature": 0}  # not PUBLISH_MODEL, like the CLI
+    assert app._fact_generator("", True).keywords["model"] == "gpt-4o-mini"
+    assert app._fact_generator("gpt-4o-mini", False) is None
+
+
+def test_generate_posts_passes_the_fact_check_switch(monkeypatch, tmp_path: Path):
+    brief_path = tmp_path / "brief.md"
+    brief_path.write_text("status: approved\n\n# Brief\n", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(app, "publish_post", lambda *a, **k: "A draft")
+    monkeypatch.setattr(app, "run_hype_check_and_images",
+                        lambda *a, fact_generator=None, **k: (seen.append(fact_generator) or "# Hype check: PASS", []))
+
+    app.generate_posts("status: approved\n", str(brief_path), "linkedin", "m")
+    app.generate_posts("status: approved\n", str(brief_path), "linkedin", "m", fact_check=False)
+
+    assert seen[0] is not None and seen[0].keywords["temperature"] == 0
+    assert seen[1] is None
+
+
+def test_accepted_post_is_fact_checked_too(monkeypatch, tmp_path: Path):
+    post_path = _ready_post(monkeypatch, tmp_path)
+    report_path = post_path.with_name("linkedin_v1_120000_hype_report.md")
+    report_path.write_text(FAIL_REPORT, encoding="utf-8")
+    brief_path = tmp_path / "brief.md"
+    brief_path.write_text("status: approved\n", encoding="utf-8")
+    state = {"current": {"linkedin": FACT_POST}, "paths": {"linkedin": str(post_path)},
+             "history": {"linkedin": [FACT_POST]}, "reports": {"linkedin": FAIL_REPORT}, "pending": ["linkedin"]}
+    monkeypatch.setattr(app, "generate_text",
+                        lambda prompt, **k: '[{"n": 1, "supported": true, "reason": "in the case"}]')
+
+    result = app.accept_anyway(str(brief_path), state, "gpt-4o-mini", True)
+
+    saved = report_path.read_text(encoding="utf-8")
+    assert app.ACCEPTED_NOTE in saved and "Fact check (AI-assisted" in saved
+    assert "✓ Facts" in app.hype_badges(result[8])

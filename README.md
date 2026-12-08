@@ -110,13 +110,15 @@ python src/case_collector.py --query "recruiter sells interview guide side incom
 python app.py                      # then open the URL it prints, usually http://127.0.0.1:7860
 ```
 
-It has three tabs:
+It has a step bar with three steps:
 
 1. **Brief:** enter a topic, edit the brief, approve it.
-2. **Post:** generate LinkedIn and Instagram posts, see the hype-check report, the cover and the 7 slides.
+2. **Post:** generate LinkedIn and Instagram posts (with `PUBLISH_MODEL`), see the hype-check result, the cover
+   and the 7 slides. A failing post gets one automatic retry, then [Fix automatically] / [Accept anyway].
 3. **Feedback:** write feedback, get v2 and a v1/v2 comparison.
 
-The Gradio app does not run the AI fact check or the automatic retry; use the CLI for those.
+Ready posts also get the AI fact check, shown as a "✓ Facts" / "Check facts" badge (switch it off under
+Advanced). `python -m src.app` also starts the app.
 
 ## 5. Knowledge base
 
@@ -168,7 +170,7 @@ must come from an approved case file. The playbook is advice, never a source of 
 ├── tests/                      pytest, no API calls
 ├── comparison/                 uniqueness evidence vs ChatGPT
 ├── examples/                   3 real runs + the PoC posts
-├── docs/kanban/                board screenshots
+├── docs/                       kanban/ (board screenshots), DEMO_REHEARSAL.md (demo checklist)
 └── outputs/                    every run (not tracked in git)
 ```
 
@@ -206,7 +208,7 @@ Ours name Ana Colak Fustin, and every number comes from her case file.
 pytest tests          # or: python -m pytest -q
 ```
 
-264 tests on 6 December 2026, all passing. The LLM is always replaced by a fake, so tests make no API calls and
+373 tests on 8 December 2026, all passing. The LLM is always replaced by a fake, so tests make no API calls and
 cost nothing. `tests/test_gradio_app.py` needs `gradio` (in `requirements.txt`).
 
 ## 9. API costs
@@ -309,25 +311,19 @@ Checked later with our hype check, Post A fails 4 of 11 checks on LinkedIn and 9
 Instagram 20 of 20. ChatGPT's posts fail: LinkedIn 5 of 11, Instagram 7 of 20 (see section 7). Of the 6 PoC
 questions, the checks can answer 1 (a real number from our files), 2 (banned words) and 3 (the disclaimer).
 ChatGPT fails all three on both platforms; our posts pass all three. Questions 4 (our voice) and 5 (honesty)
-need people, and we did not run the blind scoring (see Limitations).
+need people; the blind scoring is out of MVP scope (see Limitations).
 
 ## 12. Limitations & next steps
 
-- **Blind scoring not done.** The posts X/Y and `SCORING.md` are ready in `comparison/blind/`, but we did not
-  score them, so "sounds like us" (question 4) is not proven.
+- **Blind scoring out of MVP scope.** The posts X/Y and `SCORING.md` are ready in `comparison/blind/`, but we did
+  not score them, so "sounds like us" (question 4) is not proven.
 - **Rules check words, not meaning.** The hype check knows that a number exists in the KB, not that it is used in
   its context. The AI fact check misses some swaps (for example "customers" → "products") and can be
   over-strict. Claims without numbers ("her work was so successful") are not checked at all. A person must
   review every post.
-- **Test gaps.** There are no direct tests for:
-  - `llm_integration.py`
-  - `case_collector.py`
-  - `document_processor.py`
-  - loading `.txt` / `.json` files
-  - the `past_content/` samples
-
-  See the "open" items in `PROJECT_REQUIREMENTS.md`.
-- **`team_stories.md` is empty.** Every story is a public case study; none is our own yet.
+- **Test gaps.** No test checks that the `past_content/` samples are used as style examples. See the "open"
+  items in `PROJECT_REQUIREMENTS.md`.
+- **`team_stories.md` is empty (out of MVP scope).** Every story is a public case study; none is our own yet.
 - **Scope.** The MVP covers one topic, "monetise what you already know". Phase 2 (build & launch) and Phase 3
   (career growth) are not built. There is no automatic posting, scheduling or analytics.
 - **Model drift.** Word-count and format targets are not always followed, even by `gpt-4o`. The automatic retry

@@ -34,6 +34,8 @@ content with the help of a language model.
 - Calendar scheduling and social-media analytics.
 - Multi-client authentication, billing, and production cloud deployment.
 - Automatic approval of research, case studies, briefs, or generated posts.
+- Our own team stories in `knowledge_base/primary/team_stories.md` (the file and its skip logic stay; decision 2026-12-08).
+- Blind human scoring of our posts vs ChatGPT's (the files stay in `comparison/blind/`; decision 2026-12-08).
 
 ## Kanban Links
 
@@ -51,8 +53,8 @@ content with the help of a language model.
   - FR-008 Final presentation & demo: https://trello.com/c/XGIKtApQ
   - FR-009 Case collector: no separate card; part of FR-003 / FR-006
   - FR-010 Gradio demo interface: https://trello.com/c/0lTtxAL6
-- Board screenshots: planning, midpoint and final, saved in `docs/kanban/`. Open: the folder does not
-  exist yet and no screenshot is saved.
+- Board screenshots: planning, midpoint and final, saved in [`docs/kanban/`](docs/kanban/)
+  (`01_planning.png`, `02_midpoint.png`, `03_final.png`).
 
 ## AI Agent Rules
 
@@ -70,15 +72,15 @@ content with the help of a language model.
 | ID | Requirement | Trello card | Status | Where in the code/repo |
 |---|---|---|---|---|
 | FR-001 | Project setup, repo & specs | [3Up8IjSz](https://trello.com/c/3Up8IjSz) | Done | `README.md`, `PROJECT_REQUIREMENTS.md`, `requirements.txt`, `.env.example`, `.gitignore`, `config/vscode_agent.json`, `tests/` |
-| FR-002 | Primary KB: brand guidelines, playbook, past content, team stories | [xoi2UDiA](https://trello.com/c/xoi2UDiA), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done; team stories still empty (open) | `knowledge_base/primary/`: `brand_guidelines.md`, `playbook.md`, `past_content/`, `team_stories.md`; `config/brand.json` |
+| FR-002 | Primary KB: brand guidelines, playbook, past content, team stories | [xoi2UDiA](https://trello.com/c/xoi2UDiA), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done (team stories out of MVP scope) | `knowledge_base/primary/`: `brand_guidelines.md`, `playbook.md`, `past_content/`, `team_stories.md`; `config/brand.json` |
 | FR-003 | Secondary KB: approved public case studies | [bXQXS7Y6](https://trello.com/c/bXQXS7Y6) | Done | `knowledge_base/secondary/case_studies/` (5 approved, 1 rejected) |
 | FR-004 | Markdown ingestion & KB loader (approved-only) | [6DEhy685](https://trello.com/c/6DEhy685), fix [UjkxmCpG](https://trello.com/c/UjkxmCpG) | Done | `src/knowledge_base.py`, `src/document_processor.py`, `load_approved_items` in `src/content_pipeline.py` |
 | FR-005 | Anti-slop prompt templates & LLM integration | [Q9FDWkJV](https://trello.com/c/Q9FDWkJV), fix [UjkxmCpG](https://trello.com/c/UjkxmCpG) | Done | `src/prompt_templates.py`, `templates/`, `src/llm_integration.py`, `poc.py` |
-| FR-006 | Content pipeline document → monitor → brief → publish → iterate, text + images | [ZLTsntfm](https://trello.com/c/ZLTsntfm), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done | `src/content_pipeline.py`, `src/main.py`, `src/hype_check.py`, `src/fact_check.py`, `src/image_renderer.py`, `src/change_summary.py`, `src/brand_config.py`, `assets/`, `outputs/` |
-| FR-007 | Uniqueness testing & docs | [yHoJHdDg](https://trello.com/c/yHoJHdDg) | Done; blind scoring not done | `src/compare.py`, `comparison/`, `tests/test_compare.py` |
-| FR-008 | Final presentation & demo | [XGIKtApQ](https://trello.com/c/XGIKtApQ) | Open | Demo: `app.py` (FR-010); evidence: `comparison/`; screenshots: `docs/kanban/` (not created yet) |
+| FR-006 | Content pipeline document → monitor → brief → publish → iterate, text + images | [ZLTsntfm](https://trello.com/c/ZLTsntfm), playbook [slGZUpGA](https://trello.com/c/slGZUpGA) | Done | `src/content_pipeline.py`, `src/main.py`, `src/hype_check.py`, `src/fact_check.py`, `src/image_renderer.py`, `src/change_summary.py`, `src/brand_config.py`, `assets/`; runs are written to `outputs/` (untracked), curated runs in `examples/` |
+| FR-007 | Uniqueness testing & docs | [yHoJHdDg](https://trello.com/c/yHoJHdDg) | Done (blind scoring out of MVP scope) | `src/compare.py`, `comparison/`, `tests/test_compare.py` |
+| FR-008 | Final presentation & demo | [XGIKtApQ](https://trello.com/c/XGIKtApQ) | Open | Demo: `app.py` (FR-010); evidence: `comparison/`; screenshots: `docs/kanban/` |
 | FR-009 | Case collector (web search → drafts → human approval) | no separate card; part of FR-003 / FR-006 | Done | `src/case_collector.py`, `run_case_collector` in `src/content_pipeline.py`, `--collect` in `src/main.py` |
-| FR-010 | Gradio demo interface | [0lTtxAL6](https://trello.com/c/0lTtxAL6) | Done | `app.py`, `tests/test_gradio_app.py` |
+| FR-010 | Gradio demo interface | [0lTtxAL6](https://trello.com/c/0lTtxAL6) | Done | `app.py`, `src/app.py`, `tests/test_gradio_app.py` |
 
 ## FR-001 — Project setup, repo & specs
 
@@ -92,8 +94,9 @@ content with the help of a language model.
       `.env` is in `.gitignore`.
 - [x] `README.md` explains the PoC, how to run each step, and the uniqueness evidence. This file holds the
       requirements, acceptance criteria, prompt log and change log.
-- [x] `pytest tests` runs without any API call (LLM mocked). On 2026-12-06, after `pip install -r requirements.txt`:
-      322 passed, including `tests/test_gradio_app.py`.
+- [x] `pytest tests` runs without any API call (LLM mocked). On 2026-12-08, after `pip install -r requirements.txt`:
+      373 passed, including `tests/test_gradio_app.py`. A guard fixture in `tests/test_gradio_app.py` fails any
+      test that reaches the real `generate_text`.
 - [x] Generated runs are not tracked: `outputs/` is in `.gitignore`; three curated runs + the PoC posts are in
       `examples/`. The CLI and the Gradio app work without `outputs/` (checked in a clean copy, 2026-12-06).
 
@@ -121,7 +124,7 @@ content with the help of a language model.
       the model can follow our text + carousel style. Open: no test checks that they are used.
 - [x] `team_stories.md` is only for our own stories. While it holds only its instruction comment, it is
       skipped (`has_content` in `src/knowledge_base.py`). Open: no test for this skip.
-- [ ] Open: `team_stories.md` has no story yet.
+- Out of MVP scope (decision 2026-12-08): `team_stories.md` has no story yet.
 
 ## FR-003 — Secondary KB: approved public case studies
 
@@ -158,8 +161,9 @@ content with the help of a language model.
       `test_playbook_without_status_line_is_not_loaded`, `test_other_primary_files_keep_loading`).
 - [x] `load_approved_items` returns primary + secondary items. The brand guidelines are never a fact source.
       Test: `tests/test_content_pipeline.py` (`test_brand_guidelines_are_not_a_fact_source`).
-- [ ] Open: no direct unit tests for `src/document_processor.py` (`parse_markdown_sections`, `chunk_text`) or
-      for loading `.txt` / `.json` files.
+- [x] Unit tests for `src/document_processor.py` (`read_text`, `parse_markdown_sections`, `chunk_text`) and for
+      loading `.txt` / `.json` files, empty / comment-only files and draft files: `tests/test_document_processor.py`
+      (18 tests, 2026-12-08).
 
 ## FR-005 — Anti-slop prompt templates & LLM integration
 
@@ -177,18 +181,22 @@ content with the help of a language model.
 - [x] `generate_text` in `src/llm_integration.py` works with OpenAI or Anthropic. The provider comes from
       `LLM_PROVIDER` / `--provider`, and keys come only from the environment. Tests replace it with a fake,
       so no test calls an API.
-- [ ] Open: no test for `src/llm_integration.py` itself (provider switch, missing-key error).
+- [x] Tests for `src/llm_integration.py` itself: provider switch, keys from the environment, missing key stops
+      before any call, empty answers, unknown provider, `save_output`. The OpenAI / Anthropic clients are fakes:
+      `tests/test_llm_integration.py` (10 tests, 2026-12-08).
 
 ## FR-006 — Content pipeline (document → monitor → brief → publish → iterate)
 
 Status: DOCUMENT done (FR-004). MONITOR and BRIEF built (2026-12-04).
 PUBLISH and HYPE CHECK built (2026-12-04). IMAGES built (2026-12-04). ITERATE built (2026-12-04).
 Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one real story from an approved case
-+ one practical tip from our playbook. The playbook is a draft until we approve it; until then the pipeline stops.
++ one practical tip from our playbook. The pipeline stops if the playbook is not approved; it was approved on
+2026-12-06 (`441e4fc`).
 
 ### Acceptance criteria — Content model: STORY + PRACTICAL TIP
 
-- [x] PLAYBOOK `knowledge_base/primary/playbook.md` (drafted, `status: draft` on the first line, for us to review):
+- [x] PLAYBOOK `knowledge_base/primary/playbook.md` (drafted as `status: draft`, reviewed and set to `status: approved`
+      on 2026-12-06):
       the 4 content pillars Find it / Package it / Price it / Reality check, 5 tips each as `### Tip: <title>` with
       2–3 actionable `- ` steps (steps, checklists, questions to ask), brand voice, general advice only, no digits,
       prices or income figures (a figure would need an approved source, cited).
@@ -233,8 +241,8 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 - [x] "Step 1:" labels are not numbers to ground (numbers check, fact check); tip steps are not fact-checked
       against the case (they are our advice).
 - [x] Tests (`tests/test_story_tip.py`, LLM mocked): playbook approval filter (approved / draft / no status /
-      status not on the first line / other primary files), the real playbook is a draft and parses with 4–6 tips
-      per pillar and no digits, main stops before the LLM without it, parsing and `find_tip`, pillar + tip in
+      status not on the first line / other primary files), the real playbook is approved and loaded
+      (`test_real_playbook_is_approved_and_loaded`) and parses with 4–6 tips per pillar and no digits, main stops before the LLM without it, parsing and `find_tip`, pillar + tip in
       MONITOR and the brief, templates and formats in the new order, slide 6 reality theme, `has_tip` pass/fail
       cases on both platforms, story-only post retried with the tip fix.
 
@@ -482,6 +490,9 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 
 ## Prompt tracking log
 
+The prompt log covers the build steps up to the FR-007 comparison (2026-12-06). Later work (README, clean-up,
+FR-010 usability and fixes) is recorded only in the change log below and in the commit messages.
+
 | Date | Goal | What changed |
 |------|------|--------------|
 | 2026-12-04 | Card 6 (FR-006): build MONITOR and BRIEF of the content pipeline, with human approval in the CLI. Do not build publish, hype check, images or iterate. | `src/content_pipeline.py`: `suggest_topics`, `create_brief`, `save_brief`, `approve_brief`, `brief_is_approved`, `run_case_collector`, plus KB grounding checks. `src/main.py`: new CLI (`--topic`, `--platform`, `--template`, `--collect`, `--provider`, `--model`) with topic picking and the a/e/r/q approval loop. `tests/test_content_pipeline.py`: 16 tests, LLM mocked. This file: FR-006 acceptance criteria and this log. README: usage. |
@@ -505,7 +516,7 @@ Content model changed to STORY + PRACTICAL TIP (2026-12-04): every post = one re
 
 ## FR-007 — Uniqueness comparison (our pipeline vs ChatGPT)
 
-Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06).
+Status: BUILT (2026-12-06). Blind scoring by hand: out of MVP scope (decisions 2026-12-06 and 2026-12-08).
 
 ### Acceptance criteria
 
@@ -535,7 +546,7 @@ Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06
 - [x] `comparison/STRATEGIES.md`: KB grounding, story + tip, anti-slop rules, templates, hype check, fact check,
       human approval gates, v1 → v2 iteration, each with its place in the code.
 - [x] Tests with mock files (`tests/test_compare.py`, 17 tests, no LLM).
-- [ ] Not done (decision 2026-12-06): blind scoring by both of us. The files in `comparison/blind/` (posts X/Y,
+- Out of MVP scope (decision 2026-12-08): blind scoring by both of us. The files in `comparison/blind/` (posts X/Y,
       `SCORING.md`, `KEY.md`) are kept in the repo, so it can still be run after the MVP. The evidence for FR-007
       is the automatic comparison in `comparison/RESULTS.md`.
 
@@ -546,10 +557,11 @@ Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06
 - [x] A live demo runs from the project root with `python app.py` (FR-010) or `python -m src.main` (CLI).
 - [x] The uniqueness evidence is ready to show: `comparison/RESULTS.md`, `comparison/human_review_example.md`,
       `comparison/STRATEGIES.md` (FR-007).
-- [ ] Open: presentation slides.
-- [ ] Open: the 3 Kanban screenshots (planning, midpoint, final) saved in `docs/kanban/`.
+- [x] Presentation slides (Trello card "8: Prepare PPT Presentation" done, with the ChatGPT comparison results).
+- [x] The 3 Kanban screenshots (planning, midpoint, final) saved in `docs/kanban/` (2026-12-08).
 - [x] The README "Results" section filled in with the PoC outcome and the final comparison (2026-12-06).
 - [ ] Open: one end-to-end demo rehearsal with real API keys (brief → posts → hype check → images → v2).
+      Checklist ready: [`docs/DEMO_REHEARSAL.md`](docs/DEMO_REHEARSAL.md) (CLI + app, with a back-up plan).
 
 ## FR-009 — Case collector (web search → drafts → human approval)
 
@@ -567,7 +579,9 @@ Status: BUILT (2026-12-06). Blind scoring by hand: not done (decision 2026-12-06
 - [x] URLs already in the KB are skipped (`known_urls`).
 - [x] Drafts never reach the AI (FR-004 loader). A person sets `status: approved` or `rejected`.
 - [x] `python -m src.main --collect` runs the collector before MONITOR (`run_case_collector`).
-- [ ] Open: no tests for `src/case_collector.py`.
+- [x] Tests for `src/case_collector.py`: parsing the model's JSON (fences, bad JSON, no `source_url`), citation
+      URLs, the draft file (front matter, "not stated", checklist; never loaded by the KB), skipping known URLs,
+      name clashes, the web-search call. No web search, no API: `tests/test_case_collector.py` (14 tests, 2026-12-08).
 
 
 ## FR-010 — Gradio demo interface
@@ -577,14 +591,24 @@ content pipeline; the CLI remains the primary terminal workflow.
 
 ### Acceptance criteria
 
-- [x] Launches with `python app.py` from the project root.
-- [x] Brief tab creates an editable brief and requires explicit human approval.
+- [x] Launches with `python app.py` from the project root (also `python -m src.app`, a thin wrapper that
+      imports the same `demo`).
+- [x] A step bar ① Brief → ② Post → ③ Feedback (done ✓ / now / locked with the reason); Post unlocks after
+      approval, Feedback after a post exists.
+- [x] Brief step creates an editable brief and requires explicit human approval.
 - [x] Only an approved brief can be sent to `publish_post`.
-- [x] Post tab shows LinkedIn and Instagram outputs side by side.
-- [x] Post tab calls the existing rule-based hype check and displays its report.
-- [x] Passing posts are rendered through the existing image renderer; Instagram
+- [x] Post step shows LinkedIn and Instagram outputs side by side, written with `PUBLISH_MODEL` like the CLI.
+- [x] Post step calls the existing rule-based hype check and shows its result as PASS / Needs a fix; a failing
+      post gets one automatic retry, then [Fix automatically] / [Accept anyway].
+- [x] Passing or accepted posts are rendered through the existing image renderer; Instagram
       shows the seven-slide gallery and LinkedIn shows its cover image.
-- [x] Feedback tab calls `revise_post`, preserves v1, creates v2, and shows a diff.
+- [x] Feedback step calls `revise_post`, preserves v1, creates v2, and shows "What changed" plus v1 / v2 side
+      by side with removed and added words marked.
+- [x] AI fact check, like the CLI's `--fact-check`: every post that becomes ready (passed or accepted anyway)
+      gets `fact_check.run_fact_check` with the Advanced model at temperature 0 (not `PUBLISH_MODEL`). The result
+      is added to the hype report and shown as a "✓ Facts" / "Check facts" badge with the flagged sentences.
+      It only flags; an API error is noted and the post stays ready. Advanced → "AI fact check" switches it off.
+      Tests: `tests/test_gradio_app.py` (8 tests).
 - [x] API keys are loaded from the environment and never displayed in the UI.
 - [x] Existing CLI entry point remains available through `python -m src.main`.
 
@@ -598,8 +622,6 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-03 | Case collector added (FR-009, `bf805d0`). It searches the web and saves each case as `status: draft`; a person checks every fact against the source and approves it. The first reviewed cases were committed 2026-12-04 (`2dfe47d`). | Find real public stories with sources faster. Search results can be wrong or uncited, so nothing reaches the AI without human approval. |
 | 2026-12-04 | HR story (Ana Colak Fustin) moved from `primary/team_stories.md` to a public case study, `secondary/case_studies/ana_colak_fustin.md` (`8e54fcd`). `team_stories.md` now holds only an instruction comment. | The prompt presents team stories as our own experience; a public person's story there would be told as ours. |
 | 2026-12-04 | Fix pipeline after FR-004/FR-005 (card UjkxmCpG; `f57d451`, `8e54fcd`): import fix, approved-only filter for case studies, Ana deduplicated, generic visuals only. | Drafts could reach the AI; Ana was in two files; visuals could suggest a photo of a real person. |
-| 2026-12-06 | Blind scoring (FR-007): not done. The blind files stay in `comparison/blind/`. | Decision 2026-12-06; the automatic comparison (`comparison/RESULTS.md`) is the FR-007 evidence. |
-| 2026-12-05 | Scope change: add a Gradio demo interface on top of the existing CLI pipeline. The demo covers the minimum flow (editable brief → human approval → LinkedIn/Instagram generation → real hype-check report → rendered images → feedback and v1/v2 comparison) while keeping the CLI. | Make the end-to-end workflow easier to demonstrate with visible human approval, post previews, slide images, and revision comparison. The UI calls the existing content, hype-check, and image-renderer functions. |
 | 2026-12-04 | Added PUBLISH (`publish_post`) and HYPE CHECK (`src/hype_check.py`), wired into `src/main.py`. | FR-006 next step. |
 | 2026-12-04 | `prompt_templates.py`: `ANTI_SLOP_PHRASES` and `BANNED_OPENERS` constants; the rendered prompt is byte-for-byte the same. | The hype check reads the same list instead of copying it. |
 | 2026-12-04 | `main.py`: `--collect` became `--collect/--no-collect` (default: no collect); `review_brief` returns the approved brief's path (or `None`). | Needed for `python -m src.main --no-collect` and to hand the brief to PUBLISH. |
@@ -632,6 +654,7 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-04 | Real run H (`alex-s-journey-to-resume-writing`, `PUBLISH_MODEL=gpt-4o`), first run with the key-fact fix: brief has Key fact "Money earned: $2,000 revenue per month" and Source `secondary/case_studies/alex-benjamin.md` (no "not stated"). LinkedIn v1 FAIL ("effortless"; 115 words), retry v1b PASS: the concrete length fix worked (added a paragraph built on an unused case detail, the $100 average price; 1 sentence instead of the 2 asked). Fact check flagged 1 sentence, over-strict ("first sale" — the source label is "Time to first sale"). Instagram v1 FAIL ("passive income"; "Common Assumptions" title), v1b PASS; slides + LinkedIn cover rendered. | First real use of the concrete length retry: it fixed the length without shortening anything. |
 | 2026-12-04 | Real run I (`alex-s-resume-templates-journey`, `PUBLISH_MODEL=gpt-4o`), ITERATE. First attempt: Instagram failed twice (two questions in the caption) and the piped answers were used up by `[a]ccept/[r]egenerate/[q]uit`, so no feedback round. Re-run with `--brief` and a driver that answers by prompt: LinkedIn v1c/v1d FAIL (banned phrase), regenerate v1e PASS; Instagram v1c FAIL, v1d PASS; images rendered. Feedback "less formal, stronger slide 1 headline, use Simi's story instead" saved to `feedback_v1.md`. LinkedIn v2 FAIL (length), v2b PASS (Simi's story, numbers all in her case file; fact check no unsupported claims in 3 sentences), `linkedin_cover_v2.png` rendered. Instagram v2 FAIL (vague / generic titles), v2b FAIL ("Navigating"), quit: not ready, v1d stays ready, so no `slides_v2/`. `changes_v1_to_v2.md` written. Found: the summary still said "instagram: READY (instagram_v1d.md)" after the quit (outcome left over from round 1) — fixed (fresh outcome per round + "stays the ready version"), with a test. Not caught by any check: LinkedIn v2b says Simi was "leveraging her network and focusing on her audience" — not in her case file (the fact check only reads sentences with numbers). | ITERATE works end to end; story switches work; claims without numbers still need a human. |
 | 2026-12-04 | **Content model changed to story + tip.** Real run J (`alex-benjamin-s-resume-templates-journey`, `PUBLISH_MODEL=gpt-4o`) with a copy of the KB where only the playbook is set to approved (`--kb`, scratchpad); our `playbook.md` stays `status: draft`. MONITOR: all 3 topics got pillar + tip (all three "Reality check": correct, but no variety). Brief: key fact + source + Pillar "Reality check" + Tip "Count the work nobody posts about" + its steps. LinkedIn v1 FAIL (length), v1b PASS: hook → story → lesson → "Our tip, if you want to try this:" + 2 steps → reality check → question. Instagram v1 ignored the carousel format (wrote paragraphs), v1b/v1c FAIL `has_tip` because gpt-4o put "Our Tip, Step 1:" in the headline → `has_tip` now also reads the headline (test added). Fresh Instagram run: v1d ignored the format again, v1e FAIL (titles), regenerate v1f PASS, slides rendered; fact check flagged a tip step ("Simplify that one first": "one" is a number word) → tip steps are no longer fact-checked; the content-model section was LinkedIn-flavoured → tip marker made platform-specific. Re-run: v1g in slide format (7 slides, tip passed), FAIL on titles/banned word, v1h FAIL (title length), regenerate v1i PASS, fact check clean. 208 tests pass. | Story + tip works on both platforms; the playbook needs our review and approval before real use. |
+| 2026-12-05 | Scope change: add a Gradio demo interface on top of the existing CLI pipeline. The demo covers the minimum flow (editable brief → human approval → LinkedIn/Instagram generation → real hype-check report → rendered images → feedback and v1/v2 comparison) while keeping the CLI. | Make the end-to-end workflow easier to demonstrate with visible human approval, post previews, slide images, and revision comparison. The UI calls the existing content, hype-check, and image-renderer functions. |
 | 2026-12-05 | Topics use different pillars. Real check (3 MONITOR calls, gpt-4o-mini, KB copy with the playbook approved): every run gave 3 different pillars from the prompt rule alone, no re-pairing call needed (run 1: Reality check / Find it / Package it; run 2: Find it / Package it / Reality check; run 3: Reality check / Find it / Package it). "Price it" was never chosen: the cases have prices, but the model prefers the other pillars. 215 tests pass. | Variety fixed; Price it may need a nudge later. |
 | 2026-12-05 | Pillar rotation, 2 real runs of the topic step (gpt-4o-mini, KB copy with the playbook approved, `q` at the picker so no briefs were written). History from `outputs/`: Reality check 1, others 0. Run 1 (rotation): "Preferring the least used: Find it, Package it, Price it" → Find it (Ana, "Talk to people before you build anything"), Package it (Alex, "Start with the smallest useful format"), Price it (Bram, "Count the costs that come with selling"): Price it came up for the first time; no repair call. Run 2 (`--pillar "Price it"`): 3 topics, all Price it, 3 different tips (Alex / Ana / Simi). 223 tests pass. | Rotation works; all 4 pillars now come up over time. |
 | 2026-12-05 | Real run K (`identifying-your-audience`, `--platform both`, `PUBLISH_MODEL=gpt-4o`, KB copy with the playbook approved). Rotation: history Reality check 1 → topics Find it / Package it / Price it. Brief: Ana, "over 6,000 products sold to customers in 50+ countries", Find it → "Check what already exists" + its 3 steps. LinkedIn v1 PASS on the first try (11 checks; story → lesson → "Our tip…" + 3 steps → reality check → question), fact check clean. Instagram v1 FAIL (icon "globe" not in the allowlist), v1b PASS; slides + LinkedIn cover rendered. Fact check flagged slide 1 correctly: "6,000+ resume templates … in 50 countries" (source: 6,000 products, 50+ countries) — needs a human fix before publishing. | First story + tip LinkedIn post that passed without a retry. |
@@ -641,6 +664,7 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-05 | Run L fix 2: dropped "but he made it work" (not in the case file), by hand as `linkedin_v3.md` (v1, v2 kept). Hype check PASS (11 checks, 131 words), fact check clean; `feedback_v2.md`, `changes_v2_to_v3.md`, `linkedin_cover_v3.png` written. | Human fix of an unsupported claim without a number. |
 | 2026-12-05 | Real run M (`understanding-pricing-for-your-product`, `--platform both`, `PUBLISH_MODEL=gpt-4o`, KB copy with the playbook approved). Rotation: Find it 1 / Package it 1 / Price it 0 / Reality check 1 → Price it first. Brief: Alex, "Money earned: $2,000 revenue per month", Price it → "Price the problem, then check your time". LinkedIn v1 PASS (11 checks), fact check clean. Instagram v1 / v1b / v1c FAIL: "Each number at most once per slide" every time (slide 1 headline "He earned $2,000 a month" + the same number in the text); v1 also had a banned phrase. Quit after one regenerate: Instagram NOT READY, no slides. | The words-first check only catches a number at the start; a number in the middle of a headline still repeated → fix above. |
 | 2026-12-05 | Real run N after the fix (`ana-s-template-success`, `--platform both`, same setup). Brief: Ana Colak Fustin, "Sales: Up to 400 templates a month", Reality check → "Count the work nobody posts about". LinkedIn v1 PASS (11) and Instagram v1 PASS (20) on the first try, both fact checks clean; 7 slides + `linkedin_cover.png`. All 7 headlines are words ("Nobody mentions the SEO part.", "A slow start", … "What would you simplify first?"); slide 1 text "Ana sold up to 400 resume templates a month." matches the case file. For human review: slide 1 headline is the prompt's own style example word for word (it fits Ana's case: she had to learn SEO); LinkedIn "Her work was so successful" is a judgement, not in the case. 243 tests pass. | Fix confirmed on a real run. |
+| 2026-12-06 | Blind scoring (FR-007): not done. The blind files stay in `comparison/blind/`. | Decision 2026-12-06; the automatic comparison (`comparison/RESULTS.md`) is the FR-007 evidence. |
 | 2026-12-06 | FR-007 uniqueness comparison: `src/compare.py`, `comparison/` (inputs, RESULTS.md, blind scoring files, human review example, strategies), `tests/test_compare.py`; README "Uniqueness evidence". `hype_check.py`: `classify_numbers` and `income_promise_sentences` split out (no behaviour change). | Show with the same checks, side by side, how our pipeline's posts differ from ChatGPT's with no extra information; prepare the blind human scoring. |
 | 2026-12-06 | Final README and repo clean-up (FR-007). README restructured for a first-time reader in 13 sections: what it is, how it works (diagram with human gates, hype check and fact check), quick start, run it (CLI + Gradio), knowledge base, structure, uniqueness evidence, tests, API costs, VS Code agent, PoC history + results, limitations, team. New `examples/` with `00_poc_post_A`, `01_clean-pass_ana` (run N), `02_fail-then-fix_ana-audience` (run K), `03_human-review_alex-five-weeks` (run B) and a README. New `docs/kanban/README.md` for the 3 board screenshots. `.gitignore`: `outputs/`, `.venv*/`. `comparison/human_review_example.md` points at `examples/`. Installed `requirements.txt` in `.venv` (gradio was missing): 264 tests pass. Proposed, waiting for approval: untrack `outputs/` (`git rm -r --cached`), remove `PoC.ipynb` (older one-cell LinkedIn-only PoC, reads a file deleted on 2026-12-04), keep one Gradio entry point. | A first-time reader can understand, install and run the project from the README. The repo holds curated evidence instead of every generated run. |
 | 2026-12-06 | Clean-up approved and done: `outputs/` untracked (`git rm -r --cached`, 233 files, still on disk), `PoC.ipynb` removed, `src/app.py` wrapper removed. Gradio starts with `python app.py` (FR-010 criterion, FR-008 and the requirements table updated). | One entry point per tool; the notebook was an outdated duplicate of `poc.py` that no longer ran. |
@@ -650,3 +674,9 @@ content pipeline; the CLI remains the primary terminal workflow.
 | 2026-12-06 | FR-003/FR-010 Post step: the same retry and buttons as the Feedback step. A first post that fails the hype check gets ONE automatic retry with the failed checks as fix instructions (`v1`, then `v1b`), as in the CLI's PUBLISH; if it still fails, [Fix automatically] writes it again from the brief with the fix instructions, and [Accept anyway] marks it ready (noted in the hype report) and draws the images. "Next: give feedback" stays available. 4 new tests: 296 pass. | The app's first post had no retry: a failing post could only be fixed through the Feedback step. |
 | 2026-12-06 | FR-004/FR-006/FR-010 images, stats and errors. No empty boxes: a failed Instagram post (after the one automatic retry) shows "Slides not created yet: the Instagram post needs a fix" with the reasons in plain words and [Fix automatically] / [Accept anyway] next to it; the gallery and the cover are hidden until there are images, and the 7 slides are drawn as soon as the post passes or is accepted. Instagram prompt: never a step label as a headline (new check "Slide titles: no step labels"), a number at most once per slide. LinkedIn cover: the model writes a "Cover:" headline as the post's last line (max 6 words, words only, same rules as slide headlines, new check "Cover headline"); the renderer draws it instead of the hook (older posts fall back to the hook); the copyable post never shows the line. Stats per platform ("LinkedIn: 142 words · OK", "Instagram: 7 slides · caption 64 words"). Real errors (API key, network, timeout, API error, image rendering) are separate from "needs a fix": "Something went wrong: <what> — <what to do>" with [Try again], details only in the terminal, brief and drafts kept; an image error keeps the post and Try again redraws the images. 22 new tests: 319 pass. | Empty green boxes, a cover made of the post's first sentences and raw error messages confused first-time users. |
 | 2026-12-06 | FR-010 bug fix: action buttons showed raw code as their label after an action ("({'value': 'Create draft brief', 'interactive': True, '__type__': 'update'},)"). The loading / restore handlers returned a 1-tuple for a single output, which Gradio shows as the value. `button_states` now returns one update for one output and a list of exactly as many updates as outputs (all action buttons, Try again). After approval the Approve button shows "✓ Brief approved" and is disabled; editing the brief or creating a new one enables it again. 3 new tests (one runs every no-input handler of the page and checks one value per output): 322 pass. | The labels were unreadable after every action. |
+| 2026-12-06 | `src/app.py` added back by Tamara (`52f14cd`): a 12-line wrapper so `python -m src.app` starts the same Gradio `demo` as `python app.py`. | Kept as a second way to start the app; `app.py` stays the main entry point. |
+| 2026-12-07 | FR-010: the app writes posts, revisions and "Fix automatically" with `PUBLISH_MODEL`, like the CLI; the brief keeps the Advanced model (`0d8411b`). 1 new test: 323 pass. | With gpt-4o-mini the app's posts kept failing (LinkedIn 106–118 words, step labels as slide headlines); with `PUBLISH_MODEL=gpt-4o` both pass on "Create the post". |
+| 2026-12-08 | Kanban screenshots added: `docs/kanban/01_planning.png`, `02_midpoint.png`, `03_final.png` (FR-008). | Evidence of how the board moved from planning to the final state. |
+| 2026-12-08 | Team stories (`team_stories.md`) and the blind human scoring (FR-007) moved to "Out of Scope for the MVP". The file, its skip logic and `comparison/blind/` stay in the repo. | Every post uses an approved public case; the automatic comparison in `comparison/RESULTS.md` is the FR-007 evidence. |
+| 2026-12-08 | Requirements reviewed against the repo: playbook described as approved in FR-006, FR-010 criteria describe the step bar and the current Post / Feedback steps, test count 323, FR-006 location points at `examples/`, change log sorted by date, presentation slides ticked (FR-008). README: step bar, app retry, test count. | The document had fallen behind the code. |
+| 2026-12-08 | Test gaps closed: `tests/test_document_processor.py` (18), `tests/test_llm_integration.py` (10), `tests/test_case_collector.py` (14), all without API calls. FR-010: the app runs the AI fact check on every ready or accepted post (`fact_check_section`, `fact_badges`, "AI fact check" checkbox under Advanced), with a guard fixture so no app test reaches the real LLM (8 new tests). `docs/DEMO_REHEARSAL.md`: checklist for the FR-008 rehearsal. 373 tests pass. | Close the open test items and the app's missing fact check before the demo; make the rehearsal repeatable. |
