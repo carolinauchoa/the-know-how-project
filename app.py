@@ -117,7 +117,15 @@ def build_theme() -> gr.themes.Base:
     # Same colours in light and dark mode (Gradio switches to *_dark when the system prefers dark).
     accepted = inspect.signature(gr.themes.Base.set).parameters
     dark = {f"{name}_dark": value for name, value in colours.items() if f"{name}_dark" in accepted}
-    return gr.themes.Base().set(**colours, **dark)
+    return _KnowHowTheme().set(**colours, **dark)
+
+
+class _KnowHowTheme(gr.themes.Base):
+    """Adds dark text in inputs to the theme's stylesheet. The login screen loads the theme but not
+    CUSTOM_CSS, so without this the username and password are typed cream on cream."""
+
+    def _get_theme_css(self):
+        return super()._get_theme_css() + "\ninput, textarea { color: " + NEAR_BLACK + " !important; }\n"
 
 
 CUSTOM_CSS = """
@@ -1788,4 +1796,10 @@ with gr.Blocks(title="The Know-How AI Content Creator", css=CUSTOM_CSS, theme=bu
         approve_button_state, inputs=progress, outputs=approve_button)
 
 if __name__ == "__main__":
-    demo.launch()
+    import os
+
+    # SHARE=1 makes a temporary public gradio.live link (the app still runs on this machine,
+    # with this machine's API key). DEMO_PASSWORD, if set, asks visitors to log in as "class".
+    share = os.getenv("SHARE") == "1"
+    password = os.getenv("DEMO_PASSWORD")
+    demo.launch(share=share, auth=("class", password) if password else None)
